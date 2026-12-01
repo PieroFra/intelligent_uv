@@ -30,3 +30,5 @@ opencode.json
 verifica-*.json
 
 # Note e configurazione locali (non pubbliche)
+.goosehints
+/PROMO.md

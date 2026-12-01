@@ -1,4 +1,4 @@
-# POSTS: Intelligent UV Mapping 0.36.0
+# POSTS: Intelligent UV Mapping 0.40.0
 
 Drafts for external channels. Facts only from README.md and PROMO.md, no
 benchmark numbers. Feedback always points to the GitHub Issues tracker.

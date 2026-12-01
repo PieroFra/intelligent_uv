@@ -1,10 +1,10 @@
-# PROMO: Intelligent UV Mapping 0.36.0
+# PROMO: Intelligent UV Mapping 0.40.0
 
 Blurb (EN, dry tone, no em-dashes):
 
 ---
 
-## Intelligent UV Mapping 0.36.0
+## Intelligent UV Mapping 0.40.0
 
 Intelligent UV Mapping is a Blender 4.2+ add-on that plans and executes UV
 unwraps from mesh analysis: curvature, seam placement, region clustering and
@@ -36,15 +36,17 @@ excludes the three `rizomuv_*` modules and pins the external engine off.
 
 ### Links
 
-- GitHub release: https://github.com/PieroFra/intelligent_uv/releases/tag/v0.36.0
+- GitHub release: https://github.com/PieroFra/intelligent_uv/releases/tag/v0.40.0
 - Blender Extensions: submitted, status Awaiting Review (permissions: Files
   only). The listing page will be linked here once published.
 
 ### Verification summary
 
-- Smoke suite 14/14, regression suite 68/0 on Blender 5.2.0 LTS (headless).
-- UI probe: 88 labels, flagged=0, in Italian and English.
-- Clean install gate of the native edition passed on the published ZIP.
+- Regression: 204 checks across 43 suites, 0 failures, on Blender 5.2.0 LTS
+  (headless, one `RISULTATO` line per suite); smoke 14/14, pipeline 13/13.
+- UI probe: 91 labels, flagged=0, in Italian and English (561 px sidebar).
+- Clean install gate of the native edition passed on the ZIP downloaded from
+  the published release (`G3_NATIVE OK`).
 
 No benchmark claims: the suites above run on primitives and synthetic
 setups; see VERIFICATION.md for what was actually measured and what is
