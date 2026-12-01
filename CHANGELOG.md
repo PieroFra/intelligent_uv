@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+**Changed**
+
+- `CurvatureEstimator.estimate` now says when the range clamp replaced the
+  statistical threshold: the result carries `clamped` (`""`, `"min"`, `"max"`)
+  and the message reads e.g. `Auto curvature: 15.0 degrees (otsu, raised to the
+  15.0 degree floor, 15660 edges, range 0.0-52.9)`. Before, a mesh whose Otsu
+  split landed below 15 degrees (11.0 on a 7.8k-face organic mesh, 6.0 on the
+  same mesh subdivided once more) reported a threshold of 15 with no sign that
+  the number was no longer the estimate. The diagnostic operator repeats the
+  caveat (`operators/diagnose.py`). Regression coverage:
+  `tests/test_curvature_otsu.py::test_soglia_sotto_il_floor_dichiarata` and
+  `tests/test_operators_diagnose_preview.py::test_curvature_clamp_note`.
+
 ## 0.39.0 - Relief cuts, quad-strip straightening, overlap false-positive fix, clean Native ZIP
 
 **Added**

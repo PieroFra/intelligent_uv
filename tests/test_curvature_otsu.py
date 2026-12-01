@@ -276,6 +276,37 @@ def test_controllo_sopra_30_gradi_taglia_seam():
         addon.unregister()
 
 
+def test_soglia_sotto_il_floor_dichiarata():
+    """Otsu sotto il pavimento: la soglia applicata è il floor e il messaggio lo dice."""
+    addon = importlib.import_module(PACKAGE)
+    MeshAnalyzer = importlib.import_module(PACKAGE + '.mesh_analysis').MeshAnalyzer
+    cls = estimator()
+
+    addon.register()
+    obj = None
+    try:
+        # Distribuzione continua 1..25 (due giri) con una coda a 31 gradi: l'Otsu
+        # cade a 13.5, sotto MIN_THRESHOLD_DEG, quindi la soglia applicata è il
+        # pavimento e non quella scelta dalla statistica.
+        bends = [float(angle) for angle in range(1, 26)] * 2 + [31.0]
+        obj = _build_bent_strip('floor_strip', bends)
+        ma = MeshAnalyzer.analyze(obj.data)
+        assert ma.ok, 'MeshAnalyzer.analyze fallito sulla strip a pieghe piccole'
+
+        est = cls.estimate(ma, fallback=60.0)
+        assert est.ok is True, 'CurvatureEstimator.estimate fallito sulla strip'
+        assert est.method == 'otsu', f'Metodo atteso otsu, ottenuto {est.method}'
+        assert est.threshold == cls.MIN_THRESHOLD_DEG, (
+            f'Soglia attesa {cls.MIN_THRESHOLD_DEG}, ottenuta {est.threshold}')
+        assert getattr(est, 'clamped', None) == 'min', (
+            'Clamp al pavimento non dichiarato: '
+            f'clamped={getattr(est, "clamped", None)}')
+        assert 'floor' in est.message, f'Messaggio senza floor: {est.message}'
+    finally:
+        _drop(obj)
+        addon.unregister()
+
+
 if __name__ == '__main__':
     passed = failed = 0
     tests = [
@@ -288,6 +319,7 @@ if __name__ == '__main__':
         test_estimate_uv_sphere_sotto_30_gradi,
         test_bimodale_sotto_30_smooth_mesh_guard,
         test_controllo_sopra_30_gradi_taglia_seam,
+        test_soglia_sotto_il_floor_dichiarata,
     ]
     for test in tests:
         try:

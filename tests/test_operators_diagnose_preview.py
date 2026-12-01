@@ -437,6 +437,27 @@ def test_discard_preview_no_active_object():
             pass
 
 
+def test_curvature_clamp_note():
+    """La riga di diagnosi dichiara il clamp, altrimenti il numero sembra statistico."""
+    diagnose = module('operators.diagnose')
+
+    class Estimate(object):
+        def __init__(self, clamped):
+            self.clamped = clamped
+
+    assert diagnose._curvature_clamp_note(Estimate('')) == '', (
+        'nota inattesa quando la soglia e\' quella stimata')
+    assert diagnose._curvature_clamp_note(Estimate('min')) == ', at the floor', (
+        'clamp al pavimento non dichiarato: '
+        + repr(diagnose._curvature_clamp_note(Estimate('min'))))
+    assert diagnose._curvature_clamp_note(Estimate('max')) == ', at the ceiling', (
+        'clamp al tetto non dichiarato: '
+        + repr(diagnose._curvature_clamp_note(Estimate('max'))))
+    assert diagnose._curvature_clamp_note(object()) == '', (
+        'una stima senza attributo clamped deve dare stringa vuota, non un errore')
+    return 'clamp note OK'
+
+
 if __name__ == "__main__":
     passed = 0
     failed = 0
@@ -444,6 +465,7 @@ if __name__ == "__main__":
         test_diagnose_valid_mesh,
         test_diagnose_no_uv_mesh,
         test_diagnose_no_active_object,
+        test_curvature_clamp_note,
         test_preview_valid_mesh,
         test_preview_no_uv_mesh,
         test_preview_no_active_object,
