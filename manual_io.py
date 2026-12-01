@@ -141,6 +141,104 @@ def _mesh_poll(context):
     )
 
 
+def mesh_export_blocker(mesh):
+    """
+    Why this mesh cannot be exported, or "" when it can.
+
+    A mesh with no faces is not something an external editor can work on: the
+    FBX export itself succeeds, RizomUV opens an empty file, and the user is
+    left with a round trip that produces nothing while every message says it
+    went fine. Checked before the disk is touched and before any process is
+    started.
+    """
+    faces = len(getattr(mesh, "polygons", []) or [])
+    if faces > 0:
+        return ""
+
+    vertices = len(getattr(mesh, "vertices", []) or [])
+    return (
+        f"The mesh has no faces to export ({vertices} vertices, 0 faces). "
+        "There is nothing to plan seams on, nothing to unwrap, and the "
+        "external editor would be opened on an empty file."
+    )
+
+
+def import_snapshot(context, obj):
+    """
+    What a failed import must leave exactly as it is.
+
+    Taken before the bridge is called: the bridge creates the destination UV
+    layer and the FBX import itself selects and activates the imported object,
+    then deletes it on the way out, so a failure can leave an unwanted layer
+    and an empty selection behind.
+    """
+    try:
+        uv_names = [layer.name for layer in obj.data.uv_layers]
+    except (AttributeError, TypeError):
+        uv_names = []
+
+    view_layer = context.view_layer
+    selected = []
+    for other in view_layer.objects:
+        try:
+            if other.select_get():
+                selected.append(other.name)
+        except (AttributeError, RuntimeError):
+            continue
+
+    return uv_names, selected, view_layer.objects.active
+
+
+def undo_failed_import(context, obj, snapshot):
+    """
+    Removes the UV layers the failed import added and puts the selection back.
+
+    Returns the messages to report. Only layers that did not exist in the
+    snapshot are removed, so nothing the user had is touched.
+    """
+    messages = []
+    uv_names, selected_names, active = snapshot
+
+    uv_layers = getattr(obj.data, "uv_layers", None)
+    if uv_layers is not None:
+        removed = []
+        for layer in list(uv_layers):
+            # The name is read before the removal: a removed layer's struct is
+            # dangling, and reading it back returns garbage bytes.
+            name = layer.name
+            if name in uv_names:
+                continue
+            try:
+                uv_layers.remove(layer)
+                removed.append(name)
+            except (AttributeError, RuntimeError) as exc:
+                messages.append(
+                    f"Could not remove the UV layer '{name}' the failed "
+                    f"import created: {exc}"
+                )
+        if removed:
+            messages.append(
+                "Removed the UV layer(s) the failed import created: "
+                + ", ".join(f"'{name}'" for name in removed)
+                + "."
+            )
+
+    view_layer = context.view_layer
+    wanted = set(selected_names)
+    for other in view_layer.objects:
+        try:
+            other.select_set(other.name in wanted)
+        except (AttributeError, RuntimeError) as exc:
+            print(f"[IUV_MANUAL_IO] Unable to restore the selection: {exc}")
+
+    try:
+        view_layer.objects.active = active
+    except (AttributeError, RuntimeError, TypeError) as exc:
+        print(f"[IUV_MANUAL_IO] Unable to restore the active object: {exc}")
+
+    return messages
+
+
 class IntelligentUV_OT_ExportFBX(bpy.types.Operator):
     """Plans seams, unwraps natively and writes an FBX for an external editor."""
 
@@ -201,6 +299,14 @@ class IntelligentUV_OT_ExportFBX(bpy.types.Operator):
 
         obj = ContextGuard.get_context_object(context)
         settings = context.scene.intelligent_uv_settings
+
+        # Before the disk is touched and before the editor is started: a mesh
+        # with no faces cannot round trip, and "Exported" over an empty FBX is
+        # the message that makes the failure look like RizomUV's fault.
+        blocker = mesh_export_blocker(obj.data)
+        if blocker:
+            self.report({'ERROR'}, blocker)
+            return {'CANCELLED'}
 
         filepath = bpy.path.ensure_ext(self.filepath, ".fbx")
 
@@ -299,6 +405,8 @@ class IntelligentUV_OT_ImportFBX(bpy.types.Operator):
                 self.report({'ERROR'}, f"Unable to switch to Object Mode: {exc}")
                 return {'CANCELLED'}
 
+        snapshot = import_snapshot(context, obj)
+
         if bool(getattr(settings, "backup_uv_layer", True)):
             backed_up, message = MinimalUVExecutor.backup_uv_layer(
                 obj.data,
@@ -311,6 +419,10 @@ class IntelligentUV_OT_ImportFBX(bpy.types.Operator):
             uv_name, copied, unmatched, total, fit_info = \
                 bridge.import_uvs_from_fbx(obj, settings, self.filepath)
         except Exception as exc:
+            # "The original UVs were left untouched" has to be true: undo the
+            # layer the copy-back created and the selection it took away.
+            for message in undo_failed_import(context, obj, snapshot):
+                self.report({'WARNING'}, message)
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
 
@@ -370,6 +482,8 @@ class IntelligentUV_OT_ImportLast(bpy.types.Operator):
                 self.report({'ERROR'}, f"Unable to switch to Object Mode: {exc}")
                 return {'CANCELLED'}
 
+        snapshot = import_snapshot(context, obj)
+
         if bool(getattr(settings, "backup_uv_layer", True)):
             backed_up, message = MinimalUVExecutor.backup_uv_layer(
                 obj.data,
@@ -382,6 +496,8 @@ class IntelligentUV_OT_ImportLast(bpy.types.Operator):
             uv_name, copied, unmatched, total, fit_info = \
                 bridge.import_uvs_from_fbx(obj, settings, path)
         except Exception as exc:
+            for message in undo_failed_import(context, obj, snapshot):
+                self.report({'WARNING'}, message)
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
 

@@ -142,7 +142,9 @@ class NativePipelineMixin:
                 ):
                     straighten.straighten_islands(
                         obj.data, uv_layer, pre_island_analysis,
-                        report=self._report,
+                        # straighten_islands calls back with one message
+                        # string per line, not with (msg_type, message).
+                        report=lambda message: self._report("INFO", message),
                     )
             except Exception as exc:
                 self._report("WARNING", f"Quad strip straightening failed: {exc}")
@@ -564,10 +566,21 @@ class NativePipelineMixin:
                         fill = None
 
                     if fill:
+                        # UDIM layouts put islands in several tiles, so the sum
+                        # of their areas is a multiple of the unit square: on
+                        # its own it says nothing about how full each tile is.
+                        coverage = fill.get(
+                            "coverage_per_tile", fill.get("coverage", 0.0)
+                        )
+                        tiles = fill.get("tiles", 1) or 1
+                        tile_note = (
+                            f" (per tile over {tiles} tiles)" if tiles > 1 else ""
+                        )
                         self._report(
                             "INFO",
-                            f"Packing — {fill['coverage'] * 100.0:.1f}% of the UV "
-                            f"square covered, {fill['efficiency'] * 100.0:.1f}% of "
+                            f"Packing — {coverage * 100.0:.1f}% of the UV "
+                            f"square covered{tile_note}, "
+                            f"{fill['efficiency'] * 100.0:.1f}% of "
                             f"the occupied area used, {fill['island_count']} islands."
                         )
 

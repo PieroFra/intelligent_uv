@@ -2,6 +2,82 @@
 
 ## Unreleased
 
+**Fixed**
+
+- A second `register()` no longer frees the scene `PropertyGroup` while a live
+  handle still points at it: Blender crashed with `EXCEPTION_ACCESS_VIOLATION`
+  when a batch held `scene.intelligent_uv_settings` across the call. The
+  pointer, its class and its recorded registration are now kept when they
+  already match, and cleared by `unregister()`.
+- The "another copy of the add-on is still loaded" guard now fires: it compared
+  `bl_idname`, while Blender registers Python classes under their RNA
+  identifier, so the restart notice was never printed and two versions could
+  mix silently.
+- `unregister()` clears `_registered_classes` instead of leaving 18 entries that
+  the next `register()` tries to unregister again.
+- Preview discard/apply no longer claims the mesh is "back as it was" when only
+  part of the restore succeeded, and the exact backup layer is deleted only when
+  everything came back.
+- A failed FBX import leaves no extra UV layer, no renamed layer and no emptied
+  selection; a failed import-last is side-effect free.
+- Export FBX refuses a mesh with no faces (or no vertices) before writing a file
+  and before launching the external editor.
+- Quad-strip straightening no longer fails on every run: the operator passed a
+  two-argument report callback where `straighten.py` calls it with one, so the
+  pass always ended in `TypeError` and reported "failed".
+- `ContextGuard` warnings (hidden object, not in the view layer, active
+  modifiers) are reported instead of being swallowed.
+- `AutoParameters` states when the [12, 50] clamp replaced the Otsu estimate
+  instead of presenting the clamp as a measurement (same `clamped` field as the
+  curvature estimator).
+- An island plan returned by the merger is adopted only when its mask lengths
+  match the plan; otherwise the seams planned before the merge are kept, with a
+  warning, instead of writing a partial seam set and reporting success.
+- UDIM coverage is reported per tile: `measure_fill` exposes `tiles` and
+  `coverage_per_tile` and the operator prints "54.0% ... (per tile over 3
+  tiles)" instead of summing tiles into "162.0% of the UV square covered".
+- `find_real_overlaps` reports the overlaps it used to miss — islands stacked
+  exactly on top of each other, nested flush on a border, vertex-on-edge
+  shifts — using an interior probe instead of a border vertex.
+- Interior UV seams inside one island record no longer open its outline: the
+  boundary extraction keeps one copy per side, so the even-odd probe stops
+  answering at random. That random answer was the source of four "genuine
+  overlaps" on a relief-cuts layout whose real intersection is 0.0 UV².
+- `DistortionAnalyzer.analyze` refuses non-finite UV or vertex data instead of
+  reporting `ok=True` with "Texel density spread 0.0%" and `nan` bounds.
+- `Preflight` reports a blocker when the mesh analysis failed instead of
+  answering "Mesh is clean: nothing found that would spoil the unwrap."
+- `stacking` no longer tears the islands it stacks: face and corner matching is
+  geometric, the post-copy check is independent (UV continuity and per-face
+  shape, with rollback) instead of re-reading what it just wrote, and the island
+  signature carries shape, so a flat 2x1 and a 90° folded pair stop being
+  "identical".
+- `texel_density` converts the world-space target to mesh-local areas, so two
+  objects with different object scale stop receiving 4x different densities, and
+  it declares the islands whose scale hit the 0.05..20 clamp instead of
+  claiming a clean normalisation.
+- `uv_executor` and `recovery` judge "unsolved islands" against the median
+  density instead of an absolute ratio, so a large-scale mesh is no longer
+  reported as "unwrap failed to solve 1 of 1 island".
+- `straighten` skips tapered quad grids instead of forcing one cell size on
+  them: area dispersion on a tapered strip went from 1.0 to 6.04.
+- `SeamPlanner.plan` is idempotent: planning again on a mesh that already
+  carries the planned seams returns the same set (551 seams / 114 regions on
+  Suzanne, was 584 / 122 on the second run). The seed is no longer pruned before
+  the planner's own cuts.
+- `symmetry.apply` reports what it removes and restores the topology cuts the
+  mirroring dropped (15 on Suzanne): the message names added, removed and
+  restored seams, and `plan.seam_edges` is derived from `is_seam` so it cannot
+  fall out of step.
+- Presets: applying a preset resets the keys it does not carry (Hard Surface
+  after Game Asset 1K produced 40 clusters instead of 220), `auto_parameters` is
+  part of the preset so the automatic derivation stops overwriting the preset's
+  own VSA numbers, and a saved preset keeps the 11 settings it used to drop
+  (`symmetrize_seams`, `orient_islands`, `stack_duplicates`, `use_udim`, …).
+- `distortion_relief_cuts`, `straighten_quad_strips` and `rizomuv_args` are
+  reachable from the panel: two UV-rewriting passes were always on with no
+  control anywhere.
+
 **Changed**
 
 - `CurvatureEstimator.estimate` now says when the range clamp replaced the
@@ -14,6 +90,10 @@
   caveat (`operators/diagnose.py`). Regression coverage:
   `tests/test_curvature_otsu.py::test_soglia_sotto_il_floor_dichiarata` and
   `tests/test_operators_diagnose_preview.py::test_curvature_clamp_note`.
+- `tests/test_overlap_containment.py` carried a check whose geometry was wrong
+  (`check_touching_border_not_overlap` compared an island that sat *inside* the
+  outer outline, 0.09 UV² shared, while its comment said outside): it now uses
+  an adjacent island that shares 0 UV².
 
 ## 0.39.0 - Relief cuts, quad-strip straightening, overlap false-positive fix, clean Native ZIP
 

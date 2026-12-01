@@ -99,6 +99,13 @@ class Preflight:
     def run(cls, obj, mesh_analysis):
         result = PreflightResult()
 
+        # A failed analysis is the first finding, not a reason to stay quiet:
+        # every check below reads lists that a failed analysis leaves empty, so
+        # skipping them silently turned "I could not inspect this mesh" into
+        # "Mesh is clean".
+        if not cls._check_analysis(mesh_analysis, result):
+            return result
+
         cls._check_object(obj, result)
         cls._check_degenerate(mesh_analysis, result)
         cls._check_manifold(mesh_analysis, result)
@@ -109,6 +116,42 @@ class Preflight:
         return result
 
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _check_analysis(mesh_analysis, result):
+        """Is there an analysis worth judging? False when there is not."""
+        if mesh_analysis is None:
+            result.add(
+                BLOCKER,
+                "Mesh analysis is unavailable",
+                "The mesh was never analysed, so no check here can say whether "
+                "it unwraps cleanly. Reporting it as clean would pass a broken "
+                "mesh as ready.",
+                "Run the check again on a mesh object. If this persists, "
+                "re-open the file and rebuild the mesh data.",
+            )
+            return False
+
+        if not bool(getattr(mesh_analysis, "ok", False)):
+            errors = [
+                str(error) for error in (getattr(mesh_analysis, "errors", None) or [])
+                if str(error).strip()
+            ]
+            detail = (
+                "The mesh could not be inspected: " + " | ".join(errors)
+                if errors else
+                "The mesh could not be inspected and no reason was recorded."
+            )
+            result.add(
+                BLOCKER,
+                "Mesh analysis failed",
+                detail + " Nothing below is a judgement of this mesh, so this "
+                "is not a clean bill of health.",
+                "Fix the problem reported in this finding, then run the check again.",
+            )
+            return False
+
+        return True
 
     @staticmethod
     def _check_object(obj, result):

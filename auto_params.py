@@ -35,6 +35,10 @@ class AutoParams:
         self.iterations = 6
         self.smooth_passes = 3
         self.island_ceiling = 0
+        # "" when the tolerance is the Otsu break itself, "min"/"max" when the
+        # [12, 50] range clamp moved it: the reported value is then not the
+        # one the distribution produced.
+        self.clamped = ""
         self.notes = []
 
     def describe(self):
@@ -102,9 +106,23 @@ def derive(mesh_analysis, margin_result=None, settings=None):
             break_angle = None
 
     if break_angle:
-        params.tolerance = max(12.0, min(50.0, float(break_angle)))
+        raw_tolerance = float(break_angle)
+        params.tolerance = max(12.0, min(50.0, raw_tolerance))
+
+        # The clamp replaces the statistical estimate with a constant, and the
+        # value alone no longer says so. Record it and state it, so a tolerance
+        # the distribution did not choose never reads as one it did.
+        clamp_note = ""
+        if raw_tolerance < 12.0:
+            params.clamped = "min"
+            clamp_note = ", raised to the 12 deg floor"
+        elif raw_tolerance > 50.0:
+            params.clamped = "max"
+            clamp_note = ", capped at the 50 deg ceiling"
+
         params.notes.append(
             f"tolerance {params.tolerance:.0f} deg from the angle distribution"
+            f"{clamp_note}"
         )
     else:
         params.notes.append("tolerance left at default: no usable angle spread")

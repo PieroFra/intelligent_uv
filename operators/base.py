@@ -36,6 +36,13 @@ class IntelligentUVBaseOperator(bpy.types.Operator):
             self._report("ERROR", f"Blocked: {guard_result.error_message()}")
             return None
 
+        # The guard's warnings are non-blocking, which is not the same as
+        # ignorable: they say the run cannot see what the user sees, and the
+        # result will not match the viewport. Saying nothing leaves the user
+        # to discover that from the output.
+        for warning in getattr(guard_result, "warnings", None) or []:
+            self._report("WARNING", warning)
+
         obj = guard_result.object
         settings = context.scene.intelligent_uv_settings
 
@@ -280,15 +287,36 @@ class IntelligentUVBaseOperator(bpy.types.Operator):
                 merge_result = None
 
             if merge_result is not None and merge_result.ok:
-                seam_plan.is_seam = merge_result.is_seam
-                seam_plan.seam_edges = {
-                    i for i, flag in enumerate(merge_result.is_seam) if flag
-                }
-                seam_plan.region_ids = merge_result.region_ids
-                seam_plan.region_count = merge_result.region_count
+                planned_seams = list(seam_plan.is_seam)
+                planned_regions = list(seam_plan.region_ids)
+                merged_seams = list(getattr(merge_result, "is_seam", None) or [])
+                merged_regions = list(
+                    getattr(merge_result, "region_ids", None) or [])
 
-                for note in merge_result.info:
-                    self._report("INFO", note)
+                # The writer marks one edge per flag and stops at the shorter
+                # of the two, so a truncated plan would leave part of the mesh
+                # uncut while the run still reports success. The planned seams
+                # are the last complete plan available: keep them.
+                if (len(merged_seams) != len(planned_seams)
+                        or len(merged_regions) != len(planned_regions)):
+                    self._report(
+                        "WARNING",
+                        "Island merge returned an inconsistent plan "
+                        f"({len(merged_seams)} seam flags for "
+                        f"{len(planned_seams)} edges, {len(merged_regions)} "
+                        f"region ids for {len(planned_regions)} faces): "
+                        "discarded, keeping the seams planned before the merge."
+                    )
+                else:
+                    seam_plan.is_seam = merged_seams
+                    seam_plan.seam_edges = {
+                        i for i, flag in enumerate(merged_seams) if flag
+                    }
+                    seam_plan.region_ids = merged_regions
+                    seam_plan.region_count = merge_result.region_count
+
+                    for note in merge_result.info:
+                        self._report("INFO", note)
 
         # Pre-flight before anything is planned. A blocker means the unwrap
         # will produce garbage, and finding that out from the quality report

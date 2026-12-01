@@ -30,7 +30,6 @@ class SeamPlanResult:
         self.info = []
 
         self.is_seam = []
-        self.seam_edges = set()
 
         self.total_edge_count = 0
         self.total_face_count = 0
@@ -45,6 +44,31 @@ class SeamPlanResult:
         # Curvature actually used (manual value or automatic estimate)
         self.effective_curvature_threshold = 60.0
         self.curvature_estimate = None
+
+    @property
+    def seam_edges(self):
+        """
+        Edge indices whose `is_seam` flag is set.
+
+        Derived from the mask instead of stored beside it. Passes that rewrite
+        `is_seam` in place (the symmetry mirror) used to leave the stored set
+        behind, and a caller reading `len(plan.seam_edges)` then reported a
+        count the mask no longer matched.
+        """
+        return {eidx for eidx, flag in enumerate(self.is_seam) if flag}
+
+    @seam_edges.setter
+    def seam_edges(self, edges):
+        # Assigning the set is how callers keep declaring it; write it into the
+        # mask so the two views stay one thing.
+        wanted = {int(eidx) for eidx in (edges or ())}
+        stray = sorted(eidx for eidx in wanted if not 0 <= eidx < len(self.is_seam))
+        if stray:
+            raise ValueError(
+                f"Seam edge index {stray[0]} is outside a "
+                f"{len(self.is_seam)}-edge mask."
+            )
+        self.is_seam = [eidx in wanted for eidx in range(len(self.is_seam))]
 
 
 class SeamPlanner:
@@ -91,6 +115,12 @@ class SeamPlanner:
 
         Real mesh boundaries count as valid endpoints, since the surface is
         already open there.
+
+        `protected` edges are never removed. `plan` no longer needs it: it
+        runs the prune on its own candidates and only then unions in the seams
+        the mesh already carried, which is what keeps a second plan idempotent
+        (seams left in the mask while pruning lend their valence to spurs and
+        keep them alive).
 
         The pruning is queue-driven: vertex valences are computed once, leaf
         edges are removed, and only the valences of the touched vertices are
@@ -287,18 +317,23 @@ class SeamPlanner:
 
         is_seam = [False] * edge_count
 
-        # Seed with the seams already on the mesh. The planner adds to the
-        # user's work rather than replacing it: a hand-placed cut encodes intent
-        # no curvature threshold can infer, and silently deleting it on the next
-        # run is the worst possible behaviour.
-        preserved = 0
+        # The seams already on the mesh are added back AFTER the dangling prune
+        # (see below) instead of seeding the mask here. Seeding them first let
+        # their valence keep the planner's own spurs alive, so a second pass on
+        # the exact mask the first pass had produced returned 584 edges instead
+        # of 551 on MESH_SuzanneSmooth: the result depended on what happened to
+        # be on the mesh rather than on the geometry. Adding them afterwards
+        # cannot lose them — the planner only ever adds to them — and makes the
+        # planner's own cut set a function of the mesh alone.
+        existing_seams = []
         if bool(getattr(settings, "preserve_existing_seams", True)):
-            for eidx in getattr(mesh_analysis, "existing_seams", ()) or ():
-                if 0 <= eidx < edge_count:
-                    is_seam[eidx] = True
-                    result.seam_edges.add(eidx)
-                    preserved += 1
+            existing_seams = [
+                eidx
+                for eidx in (getattr(mesh_analysis, "existing_seams", ()) or ())
+                if 0 <= eidx < edge_count
+            ]
 
+        preserved = len(existing_seams)
         result.preserved_seam_count = preserved
 
         manual_threshold = max(10.0, min(170.0, float(
@@ -397,7 +432,6 @@ class SeamPlanner:
             # 1. Material boundary: forced cut when the option is active.
             if separate_by_material and eidx in material_boundary_edges:
                 is_seam[eidx] = True
-                result.seam_edges.add(eidx)
                 material_cut_count += 1
                 continue
 
@@ -441,36 +475,36 @@ class SeamPlanner:
             # Epsilon keeps exact angles (e.g. a 90 degree cube) reliable.
             if not smooth_mesh and angle_deg >= effective_threshold - 1e-4:
                 is_seam[eidx] = True
-                result.seam_edges.add(eidx)
                 angle_cut_count += 1
 
         # Drop seams that dead-end inside the surface: they cut nothing and
-        # only add spurs to the island outline.
+        # only add spurs to the island outline. Pruned on the planner's own
+        # candidates only: the seams already on the mesh join the mask just
+        # below, so they are never at risk, and letting them shield spurs is
+        # what made a second pass differ from the first.
         pruned = 0
         if bool(getattr(settings, "prune_dangling_seams", True)):
             try:
-                pruned = cls.prune_dangling_seams(
-                    mesh_analysis,
-                    is_seam,
-                    protected=getattr(mesh_analysis, "existing_seams", ()) or (),
-                )
+                pruned = cls.prune_dangling_seams(mesh_analysis, is_seam)
             except Exception as exc:
                 result.warnings.append(f"Seam pruning failed: {exc}")
 
             if pruned:
-                result.seam_edges = {
-                    i for i, flag in enumerate(is_seam) if flag
-                }
                 result.info.append(
                     f"Pruned {pruned} dangling seam edges that separated nothing."
                 )
+
+        # The user's cuts, added after the prune so they can never be deleted,
+        # and before the completion, which must see the cuts already in place.
+        for eidx in existing_seams:
+            is_seam[eidx] = True
 
         # Complete boundary cuts after pruning so valid topology cuts survive.
         completion = seam_topology.complete_analysis_boundary_cuts(
             mesh_analysis, is_seam
         )
         is_seam = list(completion.seam_mask)
-        result.seam_edges = {i for i, flag in enumerate(is_seam) if flag}
+        result.is_seam = is_seam
         if completion.added_edges:
             result.info.append(
                 f"Added {len(completion.added_edges)} topology boundary-cut edges "
@@ -483,7 +517,6 @@ class SeamPlanner:
                 "topology is not guaranteed repaired."
             )
 
-        result.is_seam = is_seam
         result.material_seam_count = material_cut_count
         result.angle_seam_count = angle_cut_count
 

@@ -14,7 +14,9 @@ validated before it touches the settings.
 
 Unknown keys and out-of-range values in a preset file are skipped with a
 warning rather than raising, so a preset written by an older version of the
-add-on still applies as far as it can.
+add-on still applies as far as it can. A preset is a complete state: the keys
+of PRESET_KEYS it does not carry are reset to their RNA default, so applying
+one preset never inherits a setting from the preset used before it.
 """
 
 import json
@@ -27,9 +29,21 @@ PRESET_SUBDIR = os.path.join("presets", "intelligent_uv")
 # Every setting a preset is allowed to carry. Anything outside this list is
 # ignored on load: presets should not be able to set the RizomUV executable
 # path or the temp-file debug flags.
+#
+# The list is also the definition of "complete state": apply_values() puts back
+# the RNA default of every key here that the preset does not carry, so a preset
+# cannot inherit a leftover from the one applied before it. A key that changes
+# the result but is missing from this list is therefore both silently dropped on
+# save and never reset on load, which is why the list covers every setting the
+# unwrap reads (texture_sets, use_udim, orient_islands, symmetrize_seams,
+# distortion_relief_cuts, ...) and not just the seam planner's own knobs.
 PRESET_KEYS = (
     # Method and clustering
     "seam_method",
+    # Off by default in the presets: auto_parameters re-derives the clustering
+    # numbers from the mesh at run time (operators/base.py), which would
+    # overwrite the values the preset just set.
+    "auto_parameters",
     "vsa_max_angle_deviation",
     "vsa_target_clusters",
     "vsa_iterations",
@@ -38,10 +52,13 @@ PRESET_KEYS = (
     "vsa_min_cluster_faces",
     "vsa_area_weighted",
     "vsa_resolve_topology",
+    "vsa_merge_clusters",
     # Shared seam behaviour
     "separate_by_material",
     "preserve_existing_seams",
     "prune_dangling_seams",
+    "symmetrize_seams",
+    "symmetry_min_coverage",
     # Threshold engine, kept so a preset can still drive it
     "auto_curvature_threshold",
     "curvature_threshold",
@@ -60,8 +77,19 @@ PRESET_KEYS = (
     "recovery_tolerance",
     "minimize_stretch",
     "minimize_stretch_iterations",
+    # The two post-passes that rewrite the UVs after unwrapping
+    # (operators/native.py): a preset that leaves them out cannot switch them
+    # off, and they are not free to run.
+    "distortion_relief_cuts",
+    "straighten_quad_strips",
     "run_preflight",
+    "stop_on_blockers",
     # Texture and layout
+    "texture_sets",
+    "use_udim",
+    "udim_max_tiles",
+    "orient_islands",
+    "stack_duplicates",
     "texture_resolution_mode",
     "custom_texture_resolution",
     "auto_island_margin",
@@ -86,6 +114,10 @@ BUILTIN_PRESETS = {
         # own cluster, and a strong crease pull is worth it here because hard
         # surface models have real folds for a seam to disappear into.
         "seam_method": 'VSA',
+        # The numbers below are the tuning: deriving them again from the mesh
+        # on the first run would replace them (20.0/1.5/4/6/4 became
+        # 23.031/2.0/2/10/5 before this key was in the preset).
+        "auto_parameters": False,
         "vsa_max_angle_deviation": 20.0,
         "vsa_iterations": 6,
         "vsa_smooth_passes": 4,
@@ -112,6 +144,7 @@ BUILTIN_PRESETS = {
         # A looser cluster with more refinement passes finds the broad regions,
         # and the crease pull is lowered because there are few folds to hide in.
         "seam_method": 'VSA',
+        "auto_parameters": False,
         "vsa_max_angle_deviation": 38.0,
         "vsa_iterations": 10,
         "vsa_smooth_passes": 5,
@@ -138,6 +171,7 @@ BUILTIN_PRESETS = {
         # island border costs padding, and padding is most of the texture at
         # this size. The target drives the count directly.
         "seam_method": 'VSA',
+        "auto_parameters": False,
         "vsa_target_clusters": 40,
         "vsa_max_angle_deviation": 32.0,
         "vsa_iterations": 8,
@@ -272,15 +306,63 @@ def collect_current_values(settings):
     return values
 
 
+def reset_absent_keys(settings, values):
+    """
+    Puts the keys of PRESET_KEYS that `values` does not carry back to default.
+
+    A preset is a complete state, not a patch on top of the previous one: with
+    'Game Asset 1K' applied first, its vsa_target_clusters of 40 survived into
+    'Hard Surface', and with target > 0 vsa.plan_seams then ignored the
+    tolerance the preset had just set (220 clusters / 1483 seam edges on clean
+    settings against 40 / 632). The default comes from the RNA declaration, so
+    properties.py stays the single source of truth for it.
+
+    Returns the list of keys actually reset.
+    """
+    reset = []
+
+    for key in PRESET_KEYS:
+        if key in values:
+            continue
+
+        if not hasattr(settings, key):
+            continue
+
+        try:
+            rna_property = settings.bl_rna.properties.get(key)
+            default = getattr(rna_property, 'default', None)
+            if rna_property is None or default is None:
+                continue
+            setattr(settings, key, default)
+            reset.append(key)
+        except (AttributeError, TypeError, ValueError) as exc:
+            # Same rule as below: one unreadable key must not stop the rest.
+            print(f"[IUV_PRESET] Unable to reset '{key}': {exc}")
+
+    return reset
+
+
 def apply_values(settings, values):
     """
     Writes preset values onto the settings.
 
     Returns (applied_count, skipped_keys). Unknown or invalid keys are skipped
     rather than aborting, so a preset from another version still applies.
+
+    Keys of PRESET_KEYS that the preset does not carry are reset to their RNA
+    default, so nothing leaks from the preset applied before. The reset only
+    happens when the dict carries at least one preset key: a dict of unknown
+    keys is not a preset and must leave the settings untouched. The reset keys
+    are not counted in `applied`, which keeps reporting what the preset itself
+    said.
     """
     applied = 0
     skipped = []
+
+    known = [key for key in values
+             if key in PRESET_KEYS and hasattr(settings, key)]
+    if known:
+        reset_absent_keys(settings, values)
 
     for key, value in values.items():
         if key not in PRESET_KEYS:

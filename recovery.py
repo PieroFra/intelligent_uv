@@ -194,6 +194,10 @@ def relief_cut_island(mesh, uv_layer, mesh_analysis, is_seam, faces,
         if len(face_list) != 2:
             continue
         f1, f2 = face_list
+        # A mask shorter than the edge list cannot describe this edge: leave it
+        # out instead of raising, the island keeps the seams it already had.
+        if not (0 <= eidx < len(is_seam)):
+            continue
         if f1 in member and f2 in member and not is_seam[eidx]:
             interior.append((eidx, f1, f2))
 
@@ -241,6 +245,8 @@ def relief_cut_island(mesh, uv_layer, mesh_analysis, is_seam, faces,
 
     added = []
     for eidx in chain:
+        if not (0 <= eidx < len(is_seam)):
+            continue
         if not is_seam[eidx]:
             is_seam[eidx] = True
             added.append(eidx)
@@ -259,13 +265,18 @@ class RecoveryResult:
 
 
 def find_failed_islands(mesh, uv_layer, island_analysis, mesh_analysis,
-                        area_ratio=1e-5):
+                        relative_ratio=1e-4):
     """
     Islands whose faces carry essentially no UV area.
 
     The test is UV area against 3D area, not UV area alone: a genuinely tiny
     face has a tiny UV footprint and is fine. A collapsed face has 3D area and
     no UV area, which only happens when the solver could not place it.
+
+    The threshold is the median face density of the mesh times
+    `relative_ratio`, plus an explicit zero-density test: an absolute ratio
+    (the 1e-5 this used to compare against) depends on the scene units and
+    declares a perfectly unwrapped large mesh entirely failed.
 
     Returns a list of (island_id, faces, collapsed_count).
     """
@@ -277,18 +288,23 @@ def find_failed_islands(mesh, uv_layer, island_analysis, mesh_analysis,
     loop_count = len(getattr(mesh, "loops", []))
     face_areas = getattr(mesh_analysis, "face_areas", None) or []
 
-    failed = []
+    densities = {}
+    measured = []
 
     for record in islands:
         faces = record.get("faces", [])
         if not faces:
             continue
 
-        collapsed = 0
-
+        valid = []
         for fidx in faces:
+            try:
+                fidx = int(fidx)
+            except (TypeError, ValueError):
+                continue
             if not (0 <= fidx < len(polygons)):
                 continue
+            valid.append(fidx)
 
             mesh_area = face_areas[fidx] if fidx < len(face_areas) else 0.0
             if mesh_area <= 1e-12:
@@ -312,7 +328,33 @@ def find_failed_islands(mesh, uv_layer, island_analysis, mesh_analysis,
                 uv_area += x1 * y2 - x2 * y1
             uv_area = abs(uv_area) * 0.5
 
-            if uv_area / mesh_area < area_ratio:
+            densities[fidx] = uv_area / mesh_area
+
+        if valid:
+            measured.append((record, valid))
+
+    values = sorted(densities.values())
+    if values:
+        middle = len(values) // 2
+        if len(values) % 2:
+            median_density = values[middle]
+        else:
+            median_density = 0.5 * (values[middle - 1] + values[middle])
+    else:
+        median_density = 0.0
+
+    threshold = float(relative_ratio) * median_density
+
+    failed = []
+
+    for record, faces in measured:
+        collapsed = 0
+
+        for fidx in faces:
+            density = densities.get(fidx)
+            if density is None:
+                continue
+            if density <= 1e-12 or density < threshold:
                 collapsed += 1
 
         # A couple of bad faces is a modelling artefact; most of the island
@@ -406,6 +448,9 @@ def add_relief_seams(mesh_analysis, is_seam, faces, tolerance):
         )
         added = 0
         for _angle, eidx in scored[: max(1, len(scored) // 10)]:
+            # A mask shorter than the edge list cannot describe this edge.
+            if not (0 <= eidx < len(is_seam)):
+                continue
             if not is_seam[eidx]:
                 is_seam[eidx] = True
                 added += 1
@@ -413,6 +458,8 @@ def add_relief_seams(mesh_analysis, is_seam, faces, tolerance):
 
     added = 0
     for eidx, f1, f2 in interior:
+        if not (0 <= eidx < len(is_seam)):
+            continue
         if assigned.get(f1) != assigned.get(f2) and not is_seam[eidx]:
             is_seam[eidx] = True
             added += 1

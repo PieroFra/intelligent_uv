@@ -14,7 +14,10 @@ therefore its texel density) matches the original layout, and translated back
 onto the original island bounding box.
 
 Islands that are not clean quad grids (non-quad faces, coordinate conflicts,
-twisted topology, non-manifold shared edges) are left untouched.
+twisted topology, non-manifold shared edges) are left untouched, and so are
+grids whose spacing is tapered along an axis by more than 25%: one cell step
+per axis cannot represent them, and rewriting them would make the layout worse
+than it already was.
 """
 
 import math
@@ -214,8 +217,11 @@ def _mean_axis_edge_lengths(mesh, records, assigned):
     """
     Mean 3D edge length along each grid axis, from the quad sides themselves.
 
-    Returns (mean_u, mean_v) or None when an axis has no measurable edge or a
-    degenerate (near-zero) mean.
+    Returns (mean_u, mean_v, taper_u, taper_v) or None when an axis has no
+    measurable edge or a degenerate (near-zero) mean. The taper factors are
+    max/min of the measured lengths on that axis: 1.0 means the grid spacing
+    is uniform, and anything well above it means one single cell step cannot
+    represent the axis.
     """
     vertices = mesh.vertices
     u_lengths = []
@@ -246,14 +252,25 @@ def _mean_axis_edge_lengths(mesh, records, assigned):
     if np is not None:
         mean_u = float(np.mean(u_lengths))
         mean_v = float(np.mean(v_lengths))
+        min_u = float(np.min(u_lengths))
+        min_v = float(np.min(v_lengths))
+        max_u = float(np.max(u_lengths))
+        max_v = float(np.max(v_lengths))
     else:
         mean_u = sum(u_lengths) / len(u_lengths)
         mean_v = sum(v_lengths) / len(v_lengths)
+        min_u = min(u_lengths)
+        min_v = min(v_lengths)
+        max_u = max(u_lengths)
+        max_v = max(v_lengths)
 
     if mean_u <= 1e-12 or mean_v <= 1e-12:
         return None
 
-    return mean_u, mean_v
+    taper_u = (max_u / min_u) if min_u > 1e-12 else float("inf")
+    taper_v = (max_v / min_v) if min_v > 1e-12 else float("inf")
+
+    return mean_u, mean_v, taper_u, taper_v
 
 
 def _original_uv_frame(mesh, uv_layer, records):
@@ -308,7 +325,18 @@ def _straighten_island(mesh, uv_layer, faces):
     if axis_lengths is None:
         return "degenerate grid axes"
 
-    mean_u, mean_v = axis_lengths
+    mean_u, mean_v, taper_u, taper_v = axis_lengths
+
+    # One cell step per axis is right only while the grid spacing is (nearly)
+    # constant. On a tapered grid the uniform step fits no cell, and rewriting
+    # the island with it makes the layout measurably worse than the one it
+    # replaced, so the island is left untouched and the reason is reported.
+    taper_limit = 1.25
+    if taper_u > taper_limit or taper_v > taper_limit:
+        return (
+            f"tapered grid axes (u spacing {taper_u:.2f}x, "
+            f"v spacing {taper_v:.2f}x, limit {taper_limit:.2f}x)"
+        )
 
     frame = _original_uv_frame(mesh, uv_layer, records)
     if frame is None:
@@ -359,8 +387,9 @@ def straighten_islands(mesh, uv_layer, island_analysis, report=None):
     Re-lays every detectable quad-grid island of `island_analysis` onto a
     planar UV grid.
 
-    Islands with fewer than 6 faces, any non-quad face, or a topology that
-    fails grid detection are skipped untouched. Per island the mean 3D edge
+    Islands with fewer than 6 faces, any non-quad face, a topology that fails
+    grid detection, or a grid whose spacing is tapered beyond 25% along an axis
+    are skipped untouched. Per island the mean 3D edge
     lengths along each grid axis set the cell aspect ratio, and the result is
     uniformly scaled to the original island UV area (scale preservation) and
     anchored to the original island bounding box. Overlap is impossible by

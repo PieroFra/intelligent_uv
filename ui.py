@@ -409,6 +409,10 @@ class VIEW3D_PT_IntelligentUV(bpy.types.Panel):
         col.prop(settings, "minimize_stretch")
         if settings.minimize_stretch:
             col.prop(settings, "minimize_stretch_iterations", text="Iterations")
+        # Both rewrite the UVs after unwrapping (operators/native.py) and both
+        # default to True, so without a field there is no way to turn them off.
+        col.prop(settings, "distortion_relief_cuts", text="Relief Cuts")
+        col.prop(settings, "straighten_quad_strips", text="Straighten Strips")
         col.prop(settings, "texture_sets")
         col.prop(settings, "use_udim")
         if settings.use_udim:
@@ -460,4 +464,7 @@ class VIEW3D_PT_IntelligentUV(bpy.types.Panel):
                 warn.prop(settings, "link_optimize")
                 warn.prop(settings, "link_keep_open")
                 warn.prop(settings, "rizomuv_timeout", text="Timeout (s)")
+                # The description tells the user to put an extra headless flag
+                # here when RizomUV opens a window, so the field has to exist.
+                warn.prop(settings, "rizomuv_args", text="Args")
                 warn.prop(settings, "keep_temp_files")

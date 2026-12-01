@@ -23,6 +23,17 @@ from .utils import (
 # 9. NATIVE UV EXECUTOR — Unwrap / Pack / Coverage
 # =============================================================================
 
+def _median(values):
+    """Median of a list of numbers, 0.0 when the list is empty."""
+    ordered = sorted(values)
+    if not ordered:
+        return 0.0
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return float(ordered[middle])
+    return 0.5 * (float(ordered[middle - 1]) + float(ordered[middle]))
+
+
 class MinimalUVExecutor:
     """
     Native Blender UV generation.
@@ -346,6 +357,7 @@ class MinimalUVExecutor:
         unsolved = 0
         total = len(components)
 
+        densities = []
         for comp in components.values():
             uv_area = 0.0
             mesh_area = 0.0
@@ -361,9 +373,18 @@ class MinimalUVExecutor:
                     uv_area += abs(s) * 0.5
                 mesh_area += face_area_3d[fidx]
 
-            if mesh_area > 1e-12 and (
-                uv_area <= 1e-12 or (uv_area / mesh_area) < 1e-5
-            ):
+            if mesh_area <= 1e-12:
+                continue
+            densities.append((uv_area, uv_area / mesh_area))
+
+        # The threshold is relative to the layout's own median density, so it
+        # does not move with the scene units: an absolute ratio such as 1e-5
+        # declares a perfectly solved 40x40 plane failed as soon as the scene
+        # is modelled in larger units. A collapsed island is one whose density
+        # is a fraction of the typical one, or zero outright.
+        threshold = 1e-4 * _median([density for _uv, density in densities])
+        for uv_area, density in densities:
+            if uv_area <= 1e-12 or density < threshold:
                 unsolved += 1
 
         return unsolved, total

@@ -86,13 +86,138 @@ def test_preflight():
                     pass
 
 
-if __name__ == '__main__':
+class _FailedAnalysis:
+    """Analisi fallita: `ok=False`, liste vuote, errore gia' registrato.
+
+    E' la forma che `MeshAnalyzer.analyze` restituisce su una mesh senza facce:
+    nessun attributo da controllare, quindi ogni check del pre-flight tace e il
+    vecchio codice dichiarava la mesh pulita.
+    """
+
+    def __init__(self, errors=("The mesh has no faces.",)):
+        self.ok = False
+        self.errors = list(errors)
+        self.warnings = []
+        self.vertex_count = 0
+        self.edge_count = 0
+        self.face_count = 0
+        self.total_area = 0.0
+        self.face_areas = []
+        self.face_normals = []
+        self.edge_lengths = []
+        self.non_manifold_edges = set()
+        self.boundary_edges = set()
+        self.component_count = 0
+        self.faces_per_edge = []
+        self.face_vertices = []
+
+
+def _assert_blocker_on_failed_analysis(result, needle, label):
+    assert result.ok is False, (
+        "{}: l'analisi e' fallita ma il pre-flight dichiara ok={!r} con {} "
+        "controlli e riepilogo {!r}".format(
+            label, result.ok, len(result.findings), result.summary())
+    )
+    assert result.blockers, (
+        "{}: l'analisi e' fallita ma nessun controllo e' bloccante: {}".format(
+            label, [f.format() for f in result.findings])
+    )
+
+    head = result.blockers[0]
+    text = "{} {}".format(head.title, head.detail)
+    assert needle.lower() in text.lower(), (
+        "{}: il blocco non riporta {!r}: titolo={!r} dettaglio={!r}".format(
+            label, needle, head.title, head.detail)
+    )
+
+    summary = result.summary()
+    assert "clean" not in summary.lower(), (
+        "{}: il riepilogo dichiara la mesh pulita nonostante il blocco: {!r}"
+        .format(label, summary)
+    )
+    assert "blocking" in summary.lower(), (
+        "{}: il riepilogo non conta i blocchi: {!r}".format(label, summary)
+    )
+
+
+def test_preflight_failed_analysis_is_blocker():
+    """S7: `mesh_analysis.ok=False` non puo' produrre "Mesh is clean"."""
+    preflight = module('preflight').Preflight
+
+    bpy.ops.mesh.primitive_cube_add(size=2.0, location=(0.0, 0.0, 0.0))
+    obj = bpy.context.object
+    try:
+        assert obj is not None and obj.type == 'MESH', "Cubo non creato"
+        result = preflight.run(obj, _FailedAnalysis())
+        _assert_blocker_on_failed_analysis(
+            result, "The mesh has no faces.", "analisi non ok")
+    finally:
+        if obj is not None:
+            try:
+                bpy.data.objects.remove(obj, do_unlink=True)
+            except Exception:
+                pass
+
+
+def test_preflight_missing_analysis_is_blocker():
+    """S7: senza analisi non si puo' dire nulla, e non lo si dice come 'pulita'."""
+    preflight = module('preflight').Preflight
+    result = preflight.run(None, None)
+    _assert_blocker_on_failed_analysis(result, "analysis", "analisi assente")
+
+
+def test_preflight_real_empty_mesh_is_blocker():
+    """S7: la mesh vera senza facce - il caso in cui l'operatore diceva 'clean'."""
+    preflight = module('preflight').Preflight
+    mesh_analysis_mod = module('mesh_analysis')
+
+    mesh = bpy.data.meshes.new("preflight_empty_mesh")
+    obj = bpy.data.objects.new("preflight_empty", mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    try:
+        ma = mesh_analysis_mod.MeshAnalyzer.analyze(mesh)
+        assert not ma.ok, "La fixture senza facce non ha prodotto un'analisi fallita"
+        assert ma.errors, "L'analisi fallita non riporta l'errore"
+        result = preflight.run(obj, ma)
+        _assert_blocker_on_failed_analysis(
+            result, ma.errors[0], "mesh senza facce")
+    finally:
+        try:
+            if obj.name in bpy.data.objects:
+                bpy.data.objects.remove(obj, do_unlink=True)
+        except Exception:
+            pass
+        try:
+            if mesh.users == 0 and mesh.name in bpy.data.meshes:
+                bpy.data.meshes.remove(mesh)
+        except Exception:
+            pass
+
+
+def main():
+    tests = [
+        ("preflight_healthy_and_broken", test_preflight),
+        ("preflight_failed_analysis_is_blocker",
+         test_preflight_failed_analysis_is_blocker),
+        ("preflight_missing_analysis_is_blocker",
+         test_preflight_missing_analysis_is_blocker),
+        ("preflight_real_empty_mesh_is_blocker",
+         test_preflight_real_empty_mesh_is_blocker),
+    ]
     passed = 0
     failed = 0
-    try:
-        test_preflight()
-        passed = 1
-    except Exception:
-        failed = 1
-        traceback.print_exc()
-    print("RISULTATO passati={} falliti={} totale=1".format(passed, failed))
+    for name, fn in tests:
+        try:
+            fn()
+            passed += 1
+            print("CHECK {} PASS".format(name))
+        except Exception as exc:
+            failed += 1
+            print("CHECK {} FAIL {}: {}".format(name, type(exc).__name__, exc))
+            traceback.print_exc()
+    print("RISULTATO passati={} falliti={} totale={}".format(
+        passed, failed, len(tests)))
+
+
+if __name__ == '__main__':
+    main()

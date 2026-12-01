@@ -42,7 +42,19 @@ class DistortionResult:
         self.degenerate_faces = 0
         self.overlapping_pairs = 0
 
+        # Faces whose UVs or vertex positions carry NaN/infinite values. They
+        # are dropped from every metric: a NaN is not a measurement, and one
+        # poison value used to turn the whole report into "spread 0.0%".
+        self.nonfinite_faces = 0
+
     def summary(self):
+        if not self.ok:
+            # A failed measurement used to print its zero-initialised fields as
+            # "spread 0.0%, min 0.00x", which reads as a perfect layout. Say
+            # what went wrong instead of quoting numbers nobody measured.
+            reasons = " ".join(self.warnings) or "the analysis did not run."
+            return f"Distortion quality unavailable: {reasons}"
+
         return (
             f"Texel density spread {self.density_deviation * 100.0:.1f}% "
             f"(min {self.density_min:.2f}x, max {self.density_max:.2f}x), "
@@ -131,9 +143,18 @@ class DistortionAnalyzer:
         weights = []
         angle_errors = []
         max_angle_error = 0.0
+        nonfinite_faces = 0
 
         for fidx, poly in enumerate(polygons):
             mesh_area = face_areas[fidx] if fidx < len(face_areas) else 0.0
+
+            # A NaN area is not a small area: `nan <= 1e-12` is False, so the
+            # poison value sailed through this test and poisoned the mean, the
+            # variance and finally the report.
+            if not math.isfinite(mesh_area):
+                nonfinite_faces += 1
+                continue
+
             if mesh_area <= 1e-12:
                 result.degenerate_faces += 1
                 continue
@@ -173,15 +194,31 @@ class DistortionAnalyzer:
                 result.degenerate_faces += 1
                 continue
 
+            # The UV coordinates themselves can carry the poison value, in
+            # which case the shoelace area is not finite for the same reason.
+            if not all(math.isfinite(u) and math.isfinite(v) for u, v in uvs):
+                nonfinite_faces += 1
+                continue
+
             uv_area = cls._polygon_area_2d(uvs)
+            if not math.isfinite(uv_area):
+                nonfinite_faces += 1
+                continue
             if uv_area <= 1e-14:
                 result.degenerate_faces += 1
                 continue
 
-            densities.append(uv_area / mesh_area)
+            density = uv_area / mesh_area
+            if not math.isfinite(density):
+                nonfinite_faces += 1
+                continue
+
+            densities.append(density)
             weights.append(mesh_area)
 
-            if len(verts_3d) == len(uvs):
+            if len(verts_3d) == len(uvs) and all(
+                math.isfinite(c) for corner in verts_3d for c in corner
+            ):
                 angles_3d = cls._corner_angles(verts_3d)
                 angles_uv = cls._corner_angles(uvs)
 
@@ -194,6 +231,14 @@ class DistortionAnalyzer:
 
             result.faces_measured += 1
 
+        result.nonfinite_faces = nonfinite_faces
+        if nonfinite_faces:
+            result.warnings.append(
+                f"{nonfinite_faces} face(s) carry non-finite UV or vertex data "
+                "and were excluded from every number below: no metric describes "
+                "them, and they will bake as garbage. Delete or rebuild them."
+            )
+
         if not densities:
             result.warnings.append("No measurable faces for distortion analysis.")
             return result
@@ -203,6 +248,13 @@ class DistortionAnalyzer:
             sum(d * w for d, w in zip(densities, weights)) / total_weight
             if total_weight > 0 else sum(densities) / len(densities)
         )
+
+        if not math.isfinite(mean_density):
+            result.warnings.append(
+                "Texel density variation could not be measured: the layout "
+                "produced non-finite values."
+            )
+            return result
 
         if mean_density <= 1e-14:
             result.warnings.append("Degenerate UV layout: mean density is zero.")
@@ -218,6 +270,20 @@ class DistortionAnalyzer:
         variance = sum(
             w * (r - 1.0) ** 2 for r, w in zip(relative, weights)
         ) / max(total_weight, 1e-12)
+
+        if not math.isfinite(variance):
+            # `max(0.0, nan)` is 0.0, and a 0.0% spread is the report of a
+            # flawless layout: refuse to answer instead of answering wrong.
+            # The variance of a finite measurement cannot overflow — every
+            # relative term is bounded by the face count — so this is the
+            # defensive branch of a value that no longer reaches here.
+            result.density_deviation = float("nan")
+            result.warnings.append(
+                "Texel density variation is not finite, so no spread can be "
+                "reported: the layout still holds values the metrics cannot use."
+            )
+            return result
+
         result.density_deviation = math.sqrt(max(0.0, variance))
 
         if angle_errors:
@@ -276,11 +342,21 @@ class DistortionAnalyzer:
         Two numbers are returned because they answer different questions:
 
         - `coverage` is island area over the whole unit square, which is what
-          decides how much texture resolution the asset actually gets.
+          decides how much texture resolution the asset actually gets. On a
+          UDIM layout it is the SUM over the tiles, so it can exceed 1.0: two
+          full tiles cover twice the unit square and that is not a mistake.
         - `efficiency` is island area over the area of the bounding box the
           layout occupies, which separates "packed loosely" from "packed well
           but scaled small". A layout can be 40% coverage and 95% efficient,
           in which case the fix is to scale up, not to repack.
+
+        `tiles` and `coverage_per_tile` are what a report should quote: the
+        per-tile figure is the one comparable with the unit square, and on a
+        multi-tile layout the raw sum ("162.0% of the UV square") is not.
+
+        Faces whose UVs are not finite are skipped and counted in
+        `nonfinite_faces`: one poison corner used to turn the whole coverage
+        into "nan% of the UV square covered".
 
         Returns a dict, or None when there is nothing to measure.
         """
@@ -294,6 +370,8 @@ class DistortionAnalyzer:
         total_uv_area = 0.0
         min_u = min_v = float("inf")
         max_u = max_v = -float("inf")
+        tile_areas = {}
+        nonfinite_faces = 0
 
         for record in islands:
             for fidx in record.get("faces", ()):
@@ -304,16 +382,34 @@ class DistortionAnalyzer:
                 uvs = []
                 for i in range(start, min(end, loop_count)):
                     uv = loop_uv(uv_layer, i)
-                    if uv is None:
-                        continue
-                    uvs.append(uv)
-                    min_u = min(min_u, uv[0])
-                    max_u = max(max_u, uv[0])
-                    min_v = min(min_v, uv[1])
-                    max_v = max(max_v, uv[1])
+                    if uv is not None:
+                        uvs.append(uv)
+
+                if not all(math.isfinite(u) and math.isfinite(v) for u, v in uvs):
+                    nonfinite_faces += 1
+                    continue
+
+                for u, v in uvs:
+                    min_u = min(min_u, u)
+                    max_u = max(max_u, u)
+                    min_v = min(min_v, v)
+                    max_v = max(max_v, v)
 
                 if len(uvs) >= 3:
-                    total_uv_area += cls._polygon_area_2d(uvs)
+                    area = cls._polygon_area_2d(uvs)
+                    if not math.isfinite(area):
+                        nonfinite_faces += 1
+                        continue
+                    total_uv_area += area
+
+                    # A face straddling a tile border is booked in the tile of
+                    # its lower-left corner: a face split across tiles is a
+                    # packing artefact, not something to score twice.
+                    tile = (
+                        int(math.floor(min(u for u, _ in uvs))),
+                        int(math.floor(min(v for _, v in uvs))),
+                    )
+                    tile_areas[tile] = tile_areas.get(tile, 0.0) + area
 
         if min_u == float("inf"):
             return None
@@ -321,15 +417,20 @@ class DistortionAnalyzer:
         span_u = max(0.0, max_u - min_u)
         span_v = max(0.0, max_v - min_v)
         bbox_area = span_u * span_v
+        tiles = len(tile_areas)
 
         return {
             "island_area": total_uv_area,
             "coverage": total_uv_area,          # the unit square has area 1
+            "coverage_per_tile": (total_uv_area / tiles) if tiles else 0.0,
+            "tiles": tiles,
+            "tile_areas": dict(sorted(tile_areas.items())),
             "efficiency": (
                 total_uv_area / bbox_area if bbox_area > 1e-12 else 0.0
             ),
             "bounds": (min_u, min_v, max_u, max_v),
             "island_count": len(islands),
+            "nonfinite_faces": nonfinite_faces,
         }
 
     @classmethod
@@ -483,7 +584,7 @@ class DistortionAnalyzer:
         takes milliseconds.
         """
         starts, totals = ranges
-        edge_uses = {}  # edge index -> (count, loop_i, loop_next)
+        edge_uses = {}  # edge index -> [count, loop_i, loop_next, loop_i2, loop_next2]
 
         for fidx in faces:
             if not (0 <= fidx < len(starts)):
@@ -500,18 +601,51 @@ class DistortionAnalyzer:
                 nxt = i + 1 if i + 1 < end else start
                 entry = edge_uses.get(eidx)
                 if entry is None:
-                    edge_uses[eidx] = [1, i, nxt]
+                    edge_uses[eidx] = [1, i, nxt, None, None]
                 else:
                     entry[0] += 1
+                    if entry[3] is None:
+                        entry[3], entry[4] = i, nxt
+
+        def point(index):
+            return (float(uv_flat[index * 2]), float(uv_flat[index * 2 + 1]))
+
+        def same_point(first, second, epsilon=1e-9):
+            return (abs(first[0] - second[0]) <= epsilon
+                    and abs(first[1] - second[1]) <= epsilon)
+
+        def same_edge(first, second):
+            # Neighbouring faces walk a shared edge in opposite directions, so
+            # an interior edge matches either straight or reversed.
+            return ((same_point(first[0], second[0])
+                     and same_point(first[1], second[1]))
+                    or (same_point(first[0], second[1])
+                        and same_point(first[1], second[0])))
 
         segments = []
-        for count, i, nxt in edge_uses.values():
-            if count != 1:
+        for entry in edge_uses.values():
+            count, i, nxt = entry[0], entry[1], entry[2]
+
+            if count == 1:
+                segments.append((point(i), point(nxt)))
                 continue
-            segments.append((
-                (float(uv_flat[i * 2]), float(uv_flat[i * 2 + 1])),
-                (float(uv_flat[nxt * 2]), float(uv_flat[nxt * 2 + 1])),
-            ))
+
+            # Two uses inside the same record. Identical UVs mean a genuine
+            # interior edge: no border, nothing to test. Different UVs mean the
+            # record is not a single UV patch — a relief cut or a seam leaves
+            # the edge counted twice with two UV pairs, which is exactly what
+            # `distortion_relief_cuts` produces inside one planner region — and
+            # dropping both copies opens the outline. `_point_in_boundary`
+            # casts a parity ray on that outline, so an open one answers at
+            # random: measured 37% of probe points wrong on a relief-cuts
+            # layout, which surfaced as four "genuine overlaps" that a
+            # Sutherland-Hodgman intersection puts at 0.0 UV^2.
+            if count == 2 and entry[3] is not None:
+                first = (point(i), point(nxt))
+                second = (point(entry[3]), point(entry[4]))
+                if not same_edge(first, second):
+                    segments.append(first)
+                    segments.append(second)
 
         return segments
 
@@ -664,6 +798,82 @@ class DistortionAnalyzer:
 
         return (crossings % 2) == 1
 
+    # Probe distance along the corner bisector, as a fraction of the shorter
+    # adjacent edge. Small enough to stay inside even a very thin arm.
+    _INTERIOR_PROBE_STEP = 1e-3
+
+    # Cap on vertices tried when looking for an interior point: two passes over
+    # the outline per vertex, so this bounds the cost on a pathological outline.
+    _MAX_INTERIOR_PROBES = 64
+
+    @classmethod
+    def _interior_point(cls, segments):
+        """
+        A point STRICTLY inside the outline, or None when none could be built.
+
+        Sampling a vertex is what made a full overlap read as clean: as soon as
+        two islands touch, share a seam or coincide, every vertex of one lies
+        ON the other's border, and `_point_in_boundary` rightly calls a border
+        point "outside". Walking a vertex bisector inwards gives a point whose
+        whole neighbourhood belongs to the island, so a containment hit there
+        proves shared AREA instead of shared edges.
+
+        Both directions of the bisector are tried because at a reflex corner —
+        a concave outline such as a U — the inward side is the negative one.
+        """
+        n = len(segments)
+        if n < 3:
+            return None
+
+        # Bulk extraction walks faces, not the border, so consecutive list
+        # entries are not necessarily neighbours on the outline: the previous
+        # corner is found by its endpoint instead of by list position.
+        predecessor = {}
+        for start, end in segments:
+            predecessor[end] = start
+
+        for idx in range(min(n, cls._MAX_INTERIOR_PROBES)):
+            cur = segments[idx][0]
+            prev_pt = predecessor.get(cur, segments[idx - 1][0])
+            next_pt = segments[idx][1]
+
+            v1x, v1y = prev_pt[0] - cur[0], prev_pt[1] - cur[1]
+            v2x, v2y = next_pt[0] - cur[0], next_pt[1] - cur[1]
+            len1 = math.hypot(v1x, v1y)
+            len2 = math.hypot(v2x, v2y)
+            if len1 <= 1e-12 or len2 <= 1e-12:
+                continue
+
+            bx = v1x / len1 + v2x / len2
+            by = v1y / len1 + v2y / len2
+            blen = math.hypot(bx, by)
+            if blen <= 1e-9:
+                continue
+            bx /= blen
+            by /= blen
+
+            step = max(min(len1, len2) * cls._INTERIOR_PROBE_STEP, 1e-9)
+            for sign in (1.0, -1.0):
+                probe = (cur[0] + sign * bx * step, cur[1] + sign * by * step)
+                if cls._point_on_boundary(probe, segments):
+                    continue
+                if cls._point_in_boundary(probe, segments):
+                    return probe
+
+        return None
+
+    @staticmethod
+    def _point_within_bbox(point, record, tol=None):
+        """True when the point is inside an island's UV box (cheap reject)."""
+        if tol is None:
+            tol = DistortionAnalyzer._BOUNDARY_EPSILON
+
+        x, y = point
+        return (
+            record["bbox_min_u"] - tol <= x <= record["bbox_max_u"] + tol
+            and record["bbox_min_v"] - tol <= y <= record["bbox_max_v"] + tol
+        )
+
     @classmethod
     def find_real_overlaps(cls, mesh, uv_layer, island_analysis, max_pairs=40000):
         """
@@ -731,6 +941,15 @@ class DistortionAnalyzer:
                 )
             return index_cache[island_id]
 
+        interior_cache = {}
+
+        def interior_for(island_id):
+            if island_id not in interior_cache:
+                interior_cache[island_id] = cls._interior_point(
+                    segments_for(island_id)
+                )
+            return interior_cache[island_id]
+
         real = []
         for id_a, id_b in candidates:
             rec_a = islands.get(id_a)
@@ -772,27 +991,28 @@ class DistortionAnalyzer:
                 real.append((id_a, id_b))
                 continue
 
-            # No crossing border: one island may still sit entirely inside the
-            # other's outline, which only the bbox filter brought here.
+            # No crossing border: one island may still sit on top of the other,
+            # which only the bbox filter brought here. Neither a nested box nor
+            # a vertex answers it: a quad nested flush against the container's
+            # border has no vertex strictly inside, and two islands shifted by
+            # half share a third of their area with every mutual contact on a
+            # border. A point STRICTLY interior to one island that reads as
+            # inside the other's outline proves the overlap, because an open
+            # disc around it belongs to both.
             if not rec_a or not rec_b or not seg_a or not seg_b:
                 continue
 
-            a_inside_b_box = (
-                rec_b["bbox_min_u"] <= rec_a["bbox_min_u"]
-                and rec_a["bbox_max_u"] <= rec_b["bbox_max_u"]
-                and rec_b["bbox_min_v"] <= rec_a["bbox_min_v"]
-                and rec_a["bbox_max_v"] <= rec_b["bbox_max_v"]
-            )
-            b_inside_a_box = (
-                rec_a["bbox_min_u"] <= rec_b["bbox_min_u"]
-                and rec_b["bbox_max_u"] <= rec_a["bbox_max_u"]
-                and rec_a["bbox_min_v"] <= rec_b["bbox_min_v"]
-                and rec_b["bbox_max_v"] <= rec_a["bbox_max_v"]
-            )
-
-            if a_inside_b_box and cls._point_in_boundary(seg_a[0][0], seg_b):
+            point_a = interior_for(id_a)
+            if (point_a is not None
+                    and cls._point_within_bbox(point_a, rec_b)
+                    and cls._point_in_boundary(point_a, seg_b)):
                 real.append((id_a, id_b))
-            elif b_inside_a_box and cls._point_in_boundary(seg_b[0][0], seg_a):
+                continue
+
+            point_b = interior_for(id_b)
+            if (point_b is not None
+                    and cls._point_within_bbox(point_b, rec_a)
+                    and cls._point_in_boundary(point_b, seg_a)):
                 real.append((id_a, id_b))
 
         return real, len(candidates), False
