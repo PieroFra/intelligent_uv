@@ -21,7 +21,11 @@ each one was reproduced before the patch and now has a regression check.
 
 ## 0.36.0 - historical record
 
-## Release Artifact (GitHub edition)
+The 0.36.x ZIPs named below are no longer in `dist/` (the folder is gitignored and
+holds only the current release); their sizes and hashes are the record, and the files
+can be rebuilt from the tag with `package_release.ps1`.
+
+### Release Artifact (GitHub edition)
 
 | Item | Value |
 |---|---|
@@ -34,7 +38,7 @@ each one was reproduced before the patch and now has a regression check.
 The `dist/` directory is gitignored on purpose: no binary artifacts are
 versioned in the repository.
 
-## Native Extension Artifact (Blender Extensions edition)
+### Native Extension Artifact (Blender Extensions edition)
 
 | Item | Value |
 |---|---|
@@ -43,7 +47,7 @@ versioned in the repository.
 | Published as | Blender Extensions 0.36.0, status **Awaiting Review**, requested permissions: **Files** only |
 | Files | 54 ZIP entries total: 53 payload files (49 `.py` + 4 docs) plus `blender_manifest.toml` — `rizomuv_bridge.py`, `rizomuv_link.py` and `rizomuv_script.py` are physically absent (file list: `dist/intelligent_uv-0.36.0-nativo.files.txt`) |
 
-## Automated Headless Suites (Blender 5.2.0 LTS, build `fbe6228777e7`)
+### Automated Headless Suites (Blender 5.2.0 LTS, build `fbe6228777e7`)
 
 **Smoke suite** (`.opencode/tests/test_out.txt`, run 2026-11-08 21:05):
 
@@ -69,7 +73,7 @@ Identical result on `it_IT` and `en_US` (`PROBE it ... labels=88 flagged=0`,
 `PROBE en ... labels=88 flagged=0`): the panel labels are drawn in English in
 code, so the layout metric is the same in both interface languages.
 
-## Clean Install of the Native Extension (gate G3)
+### Clean Install of the Native Extension (gate G3)
 
 **PASS for the 0.36.0 native artifact**: the gate script
 `.opencode/scripts/gate_g3_native_install.ps1` installed
@@ -78,7 +82,7 @@ code, so the layout metric is the same in both interface languages.
 clean Blender profile; its verdict line is `G3_NATIVE OK` (last line of the
 gate run).
 
-## Carried Evidence from 0.35.1
+### Carried Evidence from 0.35.1
 
 The following proofs were produced against the v0.35.1 artifact and are NOT
 re-certified for 0.36.0; they document behavior of the shared pipeline code
@@ -96,7 +100,7 @@ that was verified interactively in that cycle:
 Re-running these against 0.36.0 is pending and required before claiming the
 corresponding gates for this release.
 
-## Gate Summary
+### Gate Summary
 
 | Gate | Verdict |
 |---|---|

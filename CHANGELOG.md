@@ -95,6 +95,16 @@
   outer outline, 0.09 UV² shared, while its comment said outside): it now uses
   an adjacent island that shares 0 UV².
 
+**Tests**
+
+- `TOTALE_RELEASE passati=204 falliti=0 totale=204 suite=43` on Blender 5.2.0
+  LTS, one `RISULTATO` line per suite. Release gate:
+  `VERDICT_VERIFIED | VERIFY_OK | passed=14 | failed=0 | diff=2 |
+  index=UPDATED | task=rel-040 | run=20261202001157-085cddc0 |
+  verdict_file=MATCH`.
+- `tests/test_version_consistency.py` (4 checks) keeps `bl_info`, the manifest,
+  the CHANGELOG heading and the README badge on the same version.
+
 ## 0.39.0 - Relief cuts, quad-strip straightening, overlap false-positive fix, clean Native ZIP
 
 **Added**

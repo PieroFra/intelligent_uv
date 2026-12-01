@@ -1,7 +1,7 @@
 # Vanilla / Blender-Only UV Pipeline Improvement Plan
 
 ## 1. Blender Extensions Compliance (Completed in `build_extension_native.ps1`)
-- The Native extension build (`dist/intelligent_uv-0.36.3-nativo-extension.zip`) now strips all RizomUV and `ExternalEngine` leftovers during staging:
+- The Native extension build (`dist/intelligent_uv-0.40.0-nativo-extension.zip`) now strips all RizomUV and `ExternalEngine` leftovers during staging:
   - Excludes `rizomuv_bridge.py`, `rizomuv_link.py`, `rizomuv_script.py`, and `operators/external.py`.
   - Removes `ExternalEngineMixin` from `operators/run.py` and stubs `_start_external` to `None`.
   - Removes `rizomuv_path` (EXE picker) and all `rizomuv_*` / `use_rizomuv` / `link_*` properties from `properties.py` and their UI blocks from `ui.py`.

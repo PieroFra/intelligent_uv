@@ -2,7 +2,7 @@
 
 ## Asset
 - **Model:** `bolt_action_rifle_7_62` (Poly Haven CC0 — download from Poly Haven if not yet in your local library; do not commit the `.blend` or textures to Git).
-- **Environment:** Blender 5.2 LTS (with `intelligent_uv` installed from `feat/0.37-gate-catchup` or the Native ZIP `dist/intelligent_uv-0.36.3-nativo-extension.zip`).
+- **Environment:** Blender 5.2 LTS (with `intelligent_uv` installed from `main`, or from the Native ZIP built by `.opencode\scripts\build_extension_native.ps1`, currently `dist/intelligent_uv-0.40.0-nativo-extension.zip`).
 
 ## Manual Steps (No Video Required)
 1. Open `bolt_action_rifle_7_62` in Blender 5.2 and select the main mesh object(s).

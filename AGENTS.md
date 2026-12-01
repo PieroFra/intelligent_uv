@@ -30,11 +30,11 @@ build step. Non esiste una `actd_build\` e non va inventata.
 | RizomUV | `rizomuv_bridge`, `rizomuv_link`, `rizomuv_script` | import **lazy**, Windows-only |
 | capability | `capabilities.py` | `EXTERNAL_ENGINE_ENABLED` (bool fisso, `capabilities.py:8`) |
 
-- ~15.238 righe, 52 file `.py` al conteggio del rilascio 0.36.0 (33 moduli radice + 10 in
-  `operators\` + 9 test in `tests\`, da `dist\intelligent_uv-0.36.0.files.txt`); la cartella
-  `tests\` ora contiene **29 file `.py`** (10 precedenti + 19 nuovi, conteggio reale 2026-11-12).
+- 18.077 righe e 44 moduli `.py` (34 in radice + 10 in `operators\`), piu' **45 file
+  `.py`** in `tests\`, al conteggio del rilascio 0.40.0 (`wc -l` sul tree, 2026-12-01):
+  lo ZIP completo spedisce 44 moduli e 4 documenti, 48 voci in tutto.
 - **Due edizioni dallo stesso sorgente.** L'edizione completa (GitHub) contiene l'integrazione
-  RizomUV opzionale; l'edizione nativa per Blender Extensions (0.36.0, script
+  RizomUV opzionale; l'edizione nativa per Blender Extensions (0.40.0, script
   `.opencode\scripts\build_extension_native.ps1`) **esclude fisicamente**
   `rizomuv_bridge.py`, `rizomuv_link.py` e `rizomuv_script.py` dallo staging e dallo ZIP e
   impone `EXTERNAL_ENGINE_ENABLED = False` in `capabilities.py` nell'artefatto (verifica
@@ -108,10 +108,10 @@ Lo smoke test copre import, registrazione, pannello, operatori, proprietà e unr
   diagnose e preview_ops. Restano scoperti RizomUV (non verificabile headless:
   serve il programma installato e un caso reale).
 - Il packaging esiste: `.opencode\scripts\package_release.ps1` produce in `dist\` (gitignored)
-  `intelligent_uv-0.36.0.zip`, il `.sha256` e la lista file (release GitHub
-  `v0.36.0`). Il gate G3, cioè l'installazione pulita su configurazione vergine, è
+  `intelligent_uv-0.40.0.zip`, il `.sha256` e la lista file (release GitHub
+  `v0.40.0`). Il gate G3, cioè l'installazione pulita su configurazione vergine, è
   **superato**: ultima riga `G3_NATIVE OK` con `.opencode\scripts\gate_g3_native_install.ps1`
-  sullo ZIP 0.36.0 dell'edizione nativa.
+  sullo ZIP 0.40.0 dell'edizione nativa scaricato dal release pubblicato.
 
 ---
 
