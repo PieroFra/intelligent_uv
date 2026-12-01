@@ -1,7 +1,7 @@
 # Intelligent UV Mapping: Blender Add-on
 
 [![Blender](https://img.shields.io/badge/Blender-4.2%20LTS%20%E2%80%94%205.2%2B-blueviolet)](https://www.blender.org)
-[![Version](https://img.shields.io/badge/version-0.39.0-brightgreen)](https://github.com/PieroFra/intelligent_uv/releases/tag/v0.39.0)
+[![Version](https://img.shields.io/badge/version-0.40.0-brightgreen)](https://github.com/PieroFra/intelligent_uv/releases/tag/v0.40.0)
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-blue)](LICENSE)
 [![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/PieroFra/badge.svg)](https://hub.xerj.org/contributors/PieroFra)
 [![Downloads](https://img.shields.io/github/downloads/PieroFra/intelligent_uv/total?label=downloads)](https://github.com/PieroFra/intelligent_uv/releases)
@@ -9,13 +9,13 @@
 Automated UV unwrapping for Blender: curvature-driven seam planning, island
 merging, texel density normalization, and an optional bridge to RizomUV.
 
-Version 0.39.0 · targets Blender 4.2+ · tested against Blender 5.2 LTS
+Version 0.40.0 · targets Blender 4.2+ · tested against Blender 5.2 LTS
 Author: Pierfrancesco Diodato · License: GPL-3.0-or-later
 
 Two editions are built from the same source. The full edition, which carries
 the optional RizomUV integration, is distributed through GitHub Releases
-(v0.39.0); it is not distributed on Blender Extensions for this version. The
-native edition for Blender Extensions (0.39.0, built by
+(v0.40.0); it is not distributed on Blender Extensions for this version. The
+native edition for Blender Extensions (0.40.0, built by
 `.opencode/scripts/build_extension_native.ps1`)
 physically excludes `rizomuv_bridge.py`, `rizomuv_link.py`,
 `rizomuv_script.py` and `manual_io.py` from the package, strips every
@@ -25,13 +25,23 @@ build unless a forensic scan of every `.py` and `.toml` inside the ZIP finds
 zero occurrences of RizomUV, `subprocess` or external-launcher references. The
 external engine is absent, not merely disabled.
 
+### Fixed in 0.40.0
+
+29 recorded defects, each reproduced before the patch. The ones you are most
+likely to have hit: enabling the add-on twice no longer crashes Blender, a
+failed FBX import leaves no half-modified UV layer behind, islands stacked
+exactly on top of each other are no longer reported as "no overlaps", planning
+seams twice returns the same set, presets keep the 11 settings they used to
+drop, and a batch run no longer calls an island "failed" on a large mesh. The
+full list is in [CHANGELOG.md](CHANGELOG.md).
+
 ## Demo
 
 **Demo video (16:9):**
 
 https://github.com/user-attachments/assets/c66db9fe-29cb-4989-8cb7-426010e7efd8
 
-[Download the v0.39.0 Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v0.39.0)
+[Download the v0.40.0 Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v0.40.0)
 
 Credits: 3D Model: Damaged Helmet by theblueturtle_ (CC-BY 4.0)
 
@@ -89,7 +99,7 @@ Credits: 3D Model: Damaged Helmet by theblueturtle_ (CC-BY 4.0)
 
 ## Installation
 
-Install the release ZIP (`intelligent_uv-0.39.0.zip`, attached to the v0.39.0
+Install the release ZIP (`intelligent_uv-0.40.0.zip`, attached to the v0.40.0
 release on the GitHub releases page) through **Edit > Preferences > Add-ons >
 Install from Disk**, or copy the `intelligent_uv` folder into your Blender
 `scripts/addons` directory. The panel appears in the 3D View sidebar (N) under the
