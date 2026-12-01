@@ -245,8 +245,9 @@ Blender). Run it from the repository root with:
 powershell -NoProfile -ExecutionPolicy Bypass -File .opencode\scripts\run_tests.ps1
 ```
 
-Current state: **146 passing checks across 29 suites** (full regression at tag
-`iuv-tests-full-1112-d`, run 2026-11-12). The suite covers registration,
+Current state: **138 passing checks across 30 suites** (full regression of
+2026-12-01, `RISULTATO passati=138 falliti=0 totale=138`; smoke 14/14, pipeline
+13/13). The suite covers registration,
 properties, the seam pipeline, UV layout, validation and the diagnostic
 operators; RizomUV integration remains uncovered because it needs the external
 program installed.

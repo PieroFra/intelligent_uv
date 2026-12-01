@@ -24,6 +24,9 @@ class CurvatureEstimateResult:
         self.ok = False
         self.threshold = 60.0
         self.method = "default"
+        # "" when the estimate was used as computed, "min"/"max" when the range
+        # clamp moved it: the reported threshold is then not the statistical one.
+        self.clamped = ""
         self.sample_count = 0
         self.min_angle = 0.0
         self.max_angle = 0.0
@@ -214,13 +217,29 @@ class CurvatureEstimator:
             threshold = result.max_angle * 0.9
             method = "uniform_fallback"
 
+        raw_threshold = threshold
         threshold = max(cls.MIN_THRESHOLD_DEG, min(cls.MAX_THRESHOLD_DEG, threshold))
+
+        # The clamp replaces the statistical estimate with a constant, and the
+        # number alone no longer says so: on subdivided organic meshes the Otsu
+        # split lands at 6 to 11 degrees and the planner silently cuts at 15.
+        # Record it and state it, so a threshold the statistics did not choose
+        # never reads as one it did.
+        clamp_note = ""
+        if raw_threshold < cls.MIN_THRESHOLD_DEG:
+            result.clamped = "min"
+            clamp_note = ", raised to the {0:.1f} degree floor".format(
+                cls.MIN_THRESHOLD_DEG)
+        elif raw_threshold > cls.MAX_THRESHOLD_DEG:
+            result.clamped = "max"
+            clamp_note = ", capped at the {0:.1f} degree ceiling".format(
+                cls.MAX_THRESHOLD_DEG)
 
         result.threshold = threshold
         result.method = method
         result.ok = True
         result.message = (
-            f"Auto curvature: {threshold:.1f} degrees ({method}, "
+            f"Auto curvature: {threshold:.1f} degrees ({method}{clamp_note}, "
             f"{len(angles)} edges, range {result.min_angle:.1f}-{result.max_angle:.1f})."
         )
 

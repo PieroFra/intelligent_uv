@@ -63,7 +63,7 @@ phase boundary.
 | `operators/__init__.py` | Package marker; the concrete operators register from here |
 | `mesh_analysis.py` | Bulk geometry reads (`foreach_get`), topology via bmesh |
 | `material_analysis.py` | Material slots, face-to-material grouping |
-| `curvature.py` | Dihedral angles, curvature distribution, per-edge sharpness |
+| `curvature.py` | Dihedral angles, curvature distribution, per-edge sharpness; reports when the range clamp replaced the statistical threshold |
 | `auto_params.py` | Derived settings: Otsu tolerance, crease pull, minimum island size |
 | `preflight.py` | Pre-run diagnosis: blockers, warnings, remedies per finding |
 | `symmetry.py` | Symmetry plane detection, mirror seam transfer |

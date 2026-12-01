@@ -14,6 +14,21 @@ from ..uv_executor import MinimalUVExecutor
 from ..validation import ContextGuard
 
 
+def _curvature_clamp_note(estimate):
+    """Suffix for the auto-curvature line.
+
+    The diagnostic prints the number, not the estimate's message, so without
+    this the clamp that replaced the statistical threshold would be invisible
+    and the number would read as the one the mesh produced.
+    """
+    clamp = getattr(estimate, "clamped", "")
+    if clamp == "min":
+        return ", at the floor"
+    if clamp == "max":
+        return ", at the ceiling"
+    return ""
+
+
 class IntelligentUV_OT_Diagnose(bpy.types.Operator):
     """Reports which mesh APIs this Blender build exposes."""
 
@@ -193,7 +208,8 @@ class IntelligentUV_OT_Diagnose(bpy.types.Operator):
             estimate = CurvatureEstimator.estimate(
                 ma, fallback=settings.curvature_threshold
             )
-            add(f"Auto curvature        : {estimate.threshold:.1f} ({estimate.method})")
+            add(f"Auto curvature        : {estimate.threshold:.1f} "
+                f"({estimate.method}{_curvature_clamp_note(estimate)})")
 
             material_analysis = MaterialAnalyzer.analyze(obj, ma)
             margin = MarginCalculator.calculate(settings, ma, max(1, ma.component_count))
