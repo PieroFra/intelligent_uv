@@ -54,6 +54,154 @@ def _create_uv_layer(mesh, name):
     return uv_layer
 
 
+def _select_only(obj):
+    for _other in bpy.context.view_layer.objects:
+        try:
+            _other.select_set(False)
+        except Exception:  # noqa: BLE001 - la selezione di un oggetto nascosto puo' fallire
+            pass
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+
+
+def test_revert_keeps_backups_when_restore_fails():
+    """S2: se il ripristino UV fallisce la copia esatta non va cancellata.
+
+    Riproduce `_esperimenti/operatori/probe_discard_loss.py`: il layer target
+    viene rinominato fra capture e revert, cosi' `restore_uv_layer` non trova
+    piu' dove scrivere. Il revert non deve dichiarare successo pieno e non
+    deve buttare via l'unica copia rimasta delle UV originali.
+    """
+    addon = importlib.import_module(PACKAGE)
+    addon.register()
+    obj = None
+    try:
+        obj = _cube()
+        mesh = obj.data
+        utils = module("utils")
+        preview_mod = module("preview")
+
+        for _existing in list(mesh.uv_layers):
+            mesh.uv_layers.remove(_existing)
+
+        uv_name = "SmartUV"
+        uv_layer = _create_uv_layer(mesh, uv_name)
+        for _i in range(len(uv_layer.data)):
+            assert utils.set_loop_uv(uv_layer, _i, 0.125, 0.75), (
+                "set_loop_uv fallito al loop %d" % _i)
+        original = [(float(_d.uv[0]), float(_d.uv[1])) for _d in uv_layer.data]
+
+        ok_c, msgs_c = preview_mod.capture(mesh, uv_name)
+        assert ok_c, "capture fallita: %s" % "; ".join(msgs_c)
+
+        backup_name = uv_name + preview_mod.UV_BACKUP_SUFFIX
+        assert mesh.uv_layers.get(backup_name) is not None, (
+            "capture non ha creato la copia '%s'" % backup_name)
+
+        # L'utente rinomina il layer: il ripristino UV non ha piu' una
+        # destinazione e deve fallire, mentre le seam tornano.
+        mesh.uv_layers.get(uv_name).name = "RinominatoDallUtente"
+
+        ok_r, msgs_r = preview_mod.revert(mesh, uv_name)
+        assert ok_r is False, (
+            "revert dichiara successo (ok=%r) con il layer '%s' rinominato: %s"
+            % (ok_r, uv_name, "; ".join(msgs_r)))
+
+        kept_backup = mesh.uv_layers.get(backup_name)
+        assert kept_backup is not None, (
+            "la copia '%s' e' stata cancellata mentre le UV non erano state "
+            "ripristinate; layer rimasti: %r"
+            % (backup_name, [l.name for l in mesh.uv_layers]))
+        kept = [(float(_d.uv[0]), float(_d.uv[1])) for _d in kept_backup.data]
+        assert kept == original, (
+            "la copia sopravvissuta non contiene le UV originali: %r vs %r"
+            % (kept, original))
+
+        assert preview_mod.has_pending(mesh), (
+            "il backup delle seam e' stato cancellato nonostante il ripristino "
+            "UV fallito: la preview non e' piu' ne' annullabile ne' applicabile")
+
+        return "revert parziale: copia UV conservata, seam pending"
+    finally:
+        if obj is not None:
+            _remove(obj)
+        try:
+            addon.unregister()
+        except Exception:  # noqa: BLE001 - unregister di pulizia
+            pass
+
+
+def test_discard_reports_partial_restore():
+    """S2: un discard a meta' non puo' dire "the mesh is back as it was"."""
+    addon = importlib.import_module(PACKAGE)
+    addon.register()
+    obj = None
+    try:
+        obj = _cube()
+        mesh = obj.data
+        utils = module("utils")
+        preview_mod = module("preview")
+
+        for _existing in list(mesh.uv_layers):
+            mesh.uv_layers.remove(_existing)
+
+        uv_name = "SmartUV"
+        uv_layer = _create_uv_layer(mesh, uv_name)
+        for _i in range(len(uv_layer.data)):
+            assert utils.set_loop_uv(uv_layer, _i, 0.25, 0.5), (
+                "set_loop_uv fallito al loop %d" % _i)
+
+        _select_only(obj)
+        assert bpy.context.scene.intelligent_uv_settings.uv_layer_name == uv_name, (
+            "il nome del layer atteso dai test non e' piu' '%s'" % uv_name)
+
+        ok_c, msgs_c = preview_mod.capture(mesh, uv_name)
+        assert ok_c, "capture fallita: %s" % "; ".join(msgs_c)
+
+        backup_name = uv_name + preview_mod.UV_BACKUP_SUFFIX
+        mesh.uv_layers.get(uv_name).name = "RinominatoDallUtente"
+
+        result = bpy.ops.intelligent_uv.discard_preview()
+
+        assert result != {"FINISHED"}, (
+            "discard FINISHED con le UV non ripristinate: l'utente legge "
+            "'the mesh is back as it was' e i layer sono sbagliati")
+        assert result == {"CANCELLED"}, (
+            "discard non rifiutato in modo pulito: %r" % (result,))
+        assert mesh.uv_layers.get(backup_name) is not None, (
+            "la copia '%s' e' stata cancellata da un discard fallito" % backup_name)
+        assert preview_mod.has_pending(mesh), (
+            "has_pending falso dopo un ripristino parziale: lo stato salvato "
+            "non e' piu' raggiungibile")
+
+        # Le righe mostrate dal discard devono dirlo: un WARNING esplicito su
+        # cosa non e' tornato, e nessuna promessa di "back as it was".
+        ok_r, results_r = preview_mod.restore(mesh, uv_name)
+        assert ok_r is False, (
+            "restore dichiara successo pieno con il layer rinominato: %r"
+            % (results_r,))
+        lines = preview_mod.restore_messages(ok_r, results_r)
+        levels = [levels_ for levels_, _text in lines]
+        texts = [text for _levels, text in lines]
+        assert any("WARNING" in levels_ for levels_ in levels), (
+            "nessun WARNING sul ripristino parziale; righe: %r" % (lines,))
+        assert not any("back as it was" in text for text in texts), (
+            "il discard dichiara 'back as it was' con le UV non ripristinate; "
+            "righe: %r" % (lines,))
+        assert any("UVs" in text for text in texts), (
+            "le righe non dicono separatamente cosa e' tornato; righe: %r"
+            % (lines,))
+
+        return "discard parziale: CANCELLED, WARNING e copia conservata"
+    finally:
+        if obj is not None:
+            _remove(obj)
+        try:
+            addon.unregister()
+        except Exception:  # noqa: BLE001 - unregister di pulizia
+            pass
+
+
 def test_preview():
     addon = importlib.import_module(PACKAGE)
     addon.register()
@@ -231,11 +379,18 @@ def test_preview():
 if __name__ == "__main__":
     passed = 0
     failed = 0
-    try:
-        detail = test_preview()
-        passed = 1
-        print("CHECK test_preview PASS %s" % (detail or ""))
-    except Exception:
-        failed = 1
-        traceback.print_exc()
-    print("RISULTATO passati=%d falliti=%d totale=1" % (passed, failed))
+    tests = (
+        test_preview,
+        test_revert_keeps_backups_when_restore_fails,
+        test_discard_reports_partial_restore,
+    )
+    for test in tests:
+        try:
+            detail = test()
+            passed += 1
+            print("CHECK %s PASS %s" % (test.__name__, detail or ""))
+        except Exception:
+            failed += 1
+            traceback.print_exc()
+    print("RISULTATO passati=%d falliti=%d totale=%d" % (
+        passed, failed, len(tests)))

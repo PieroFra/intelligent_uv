@@ -137,17 +137,14 @@ class IntelligentUV_OT_DiscardPreview(bpy.types.Operator):
                 self.report({'ERROR'}, f"Could not switch to Object Mode: {exc}")
                 return {'CANCELLED'}
 
-        ok, messages = preview.revert(obj.data, _target_layer(settings))
+        ok, results = preview.restore(obj.data, _target_layer(settings))
 
-        for message in messages:
-            self.report({'INFO'}, message)
+        for levels, message in preview.restore_messages(ok, results):
+            self.report(levels, message)
 
-        if not ok:
-            self.report({'WARNING'}, "Nothing was restored.")
-            return {'CANCELLED'}
-
-        self.report({'INFO'}, "Preview discarded; the mesh is back as it was.")
-        return {'FINISHED'}
+        # A half restore is not a discard: saying FINISHED here is what made
+        # the operator report "back as it was" over a mesh that was not.
+        return {'FINISHED'} if ok else {'CANCELLED'}
 
 
 PREVIEW_CLASSES = (

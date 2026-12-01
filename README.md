@@ -245,8 +245,8 @@ Blender). Run it from the repository root with:
 powershell -NoProfile -ExecutionPolicy Bypass -File .opencode\scripts\run_tests.ps1
 ```
 
-Current state: **138 passing checks across 30 suites** (full regression of
-2026-12-01, `RISULTATO passati=138 falliti=0 totale=138`; smoke 14/14, pipeline
+Current state: **200 passing checks across 42 suites** (full regression of
+2026-12-01, `RISULTATO passati=200 falliti=0 totale=200`; smoke 14/14, pipeline
 13/13). The suite covers registration,
 properties, the seam pipeline, UV layout, validation and the diagnostic
 operators; RizomUV integration remains uncovered because it needs the external

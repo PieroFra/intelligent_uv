@@ -20,8 +20,18 @@ stacking pay for each other.
 The plane is found rather than assumed. Testing the three local axes and taking
 the one that actually pairs up faces means a model built off-centre, or
 symmetric about Y rather than X, is handled without the user having to say so.
+
+Mirroring copies one half over the other, it does not union them (see
+`symmetrize_seams`), so a cut that exists on the negative half and has no
+counterpart on the positive half is REMOVED. That is a decision the caller has
+to be able to see: every count lands in the result (`seams_added`,
+`seams_removed`, `topology_cuts_restored`) and in its `info`/`warnings` lists
+whether or not a report callback was supplied. Removing a cut can also take
+away a bridge the topology completion had placed to make a region a disk, so
+those are restored at the end of `apply` and reported as well.
 """
 
+from . import seam_topology
 from .utils import angle_between_degrees
 
 
@@ -35,6 +45,19 @@ class SymmetryResult:
         self.mirrored_faces = 0
         self.seams_added = 0
         self.seams_removed = 0
+        self.topology_cuts_restored = 0
+        self.info = []
+        self.warnings = []
+
+
+def _note(result, level, message, report=None):
+    """Keep the message in the result and hand it on when there is a reporter."""
+    if level == "WARNING":
+        result.warnings.append(message)
+    else:
+        result.info.append(message)
+    if report:
+        report(level, message)
 
 
 AXIS_NAMES = ("X", "Y", "Z")
@@ -254,8 +277,7 @@ def build_edge_mirror(mesh_analysis, face_mirror, axis=None):
     return edge_mirror
 
 
-def symmetrize_seams(mesh_analysis, is_seam, axis, edge_mirror,
-                     protected=(), report=None):
+def symmetrize_seams(mesh_analysis, is_seam, axis, edge_mirror, protected=()):
     """
     Makes one side's seams the authority and copies them across.
 
@@ -264,6 +286,12 @@ def symmetrize_seams(mesh_analysis, is_seam, axis, edge_mirror,
     twice the seams the algorithm thought were needed. Taking one half as
     authoritative gives exactly the layout the clusterer decided, applied
     consistently to both sides.
+
+    The price of that choice is that a cut only the negative half has — one
+    the clusterer placed while growing the two halves independently, or a
+    bridge the topology completion laid across a single side — is dropped.
+    The counts come back from here so `apply` can say so out loud instead of
+    shrinking the layout in silence.
 
     Edges the user placed by hand are never removed, on either side.
 
@@ -300,21 +328,48 @@ def symmetrize_seams(mesh_analysis, is_seam, axis, edge_mirror,
             is_seam[mirror] = False
             removed += 1
 
-    if report and (added or removed):
-        report(
-            "INFO",
-            f"Symmetry: mirrored the {AXIS_NAMES[axis]} axis seams "
-            f"({added} added, {removed} removed on the opposite half)."
-        )
-
     return added, removed
+
+
+def restore_topology_cuts(mesh_analysis, is_seam, result, report=None):
+    """
+    Re-runs the planner's boundary-cut completion on a mirrored mask.
+
+    Dropping the cuts the mirror could not copy can leave a region with more
+    boundary loops than the planner had closed, and the planner's contract is
+    that every region is a disk. Only called when something was removed, and
+    reported either way: a failure here is a warning, never a silent pass.
+
+    Returns the number of edges re-added.
+    """
+    try:
+        completion = seam_topology.complete_analysis_boundary_cuts(
+            mesh_analysis, is_seam
+        )
+    except (AttributeError, TypeError, ValueError, OverflowError) as exc:
+        _note(
+            result, "WARNING",
+            "Symmetry: could not restore the topology cuts the mirroring "
+            f"removed ({exc}).",
+            report,
+        )
+        return 0
+
+    added = 0
+    for eidx, flag in enumerate(completion.seam_mask):
+        if flag and not is_seam[eidx]:
+            is_seam[eidx] = True
+            added += 1
+    return added
 
 
 def apply(mesh_analysis, is_seam, settings, report=None):
     """
     Detect and symmetrize in one call.
 
-    Returns a SymmetryResult.
+    Mutates `is_seam` in place and returns a SymmetryResult that carries every
+    count and every message, so a direct caller with no report callback still
+    learns how many seams the mirroring added and how many it removed.
     """
     result = SymmetryResult()
 
@@ -332,12 +387,12 @@ def apply(mesh_analysis, is_seam, settings, report=None):
     result.coverage = coverage
 
     if axis < 0:
-        if report:
-            report(
-                "INFO",
-                f"Symmetry: none found (best axis pairs {coverage * 100.0:.0f}% "
-                "of faces). Seams left as planned."
-            )
+        _note(
+            result, "INFO",
+            f"Symmetry: none found (best axis pairs {coverage * 100.0:.0f}% "
+            "of faces). Seams left as planned.",
+            report,
+        )
         return result
 
     result.found = True
@@ -348,25 +403,47 @@ def apply(mesh_analysis, is_seam, settings, report=None):
     edge_mirror = build_edge_mirror(mesh_analysis, face_mirror, axis=axis)
 
     if not edge_mirror:
-        if report:
-            report(
-                "WARNING",
-                f"Symmetry: {AXIS_NAMES[axis]} axis detected but no edge "
-                "pairing could be built; seams left as planned."
-            )
+        _note(
+            result, "WARNING",
+            f"Symmetry: {AXIS_NAMES[axis]} axis detected but no edge "
+            "pairing could be built; seams left as planned.",
+            report,
+        )
         return result
 
-    if report:
-        report(
-            "INFO",
-            f"Symmetry: {AXIS_NAMES[axis]} axis, {coverage * 100.0:.0f}% of "
-            f"faces paired, {len(edge_mirror)} edges matched."
-        )
+    _note(
+        result, "INFO",
+        f"Symmetry: {AXIS_NAMES[axis]} axis, {coverage * 100.0:.0f}% of "
+        f"faces paired, {len(edge_mirror)} edges matched.",
+        report,
+    )
 
-    result.seams_added, result.seams_removed = symmetrize_seams(
+    mirrored, result.seams_removed = symmetrize_seams(
         mesh_analysis, is_seam, axis, edge_mirror,
         protected=getattr(mesh_analysis, "existing_seams", ()) or (),
-        report=report,
     )
+    result.seams_added = mirrored
+
+    if mirrored or result.seams_removed:
+        _note(
+            result, "INFO",
+            f"Symmetry: mirrored the {AXIS_NAMES[axis]} axis seams "
+            f"({mirrored} added, {result.seams_removed} removed on the "
+            "opposite half; the receiving half is the authority, so a cut it "
+            "does not have is dropped).",
+            report,
+        )
+
+    if result.seams_removed:
+        restored = restore_topology_cuts(mesh_analysis, is_seam, result, report)
+        if restored:
+            result.topology_cuts_restored = restored
+            result.seams_added += restored
+            _note(
+                result, "INFO",
+                f"Symmetry: restored {restored} topology cuts the mirroring "
+                "removed, so the regions stay disks.",
+                report,
+            )
 
     return result

@@ -254,12 +254,130 @@ def test_add_relief_seams_closed_island():
         _remove(obj)
 
 
+def _stretched_plane_grid(cells=3, side=1.0):
+    """Griglia plana (cells x cells) con una faccia a 1/10 di densita'.
+
+    Tutte le facce hanno la stessa area 3D, ma la prima ha UV 10 volte piu'
+    piccole: lo spread di densita' e' 100x, sopra la soglia 2.5 che fa scattare
+    il taglio di sollievo. Serve a esercitare il percorso che legge `is_seam`.
+    """
+    verts = []
+    quads = []
+    for i in range(cells + 1):
+        for j in range(cells + 1):
+            verts.append((side * i, side * j, 0.0))
+    stride = cells + 1
+    for i in range(cells):
+        for j in range(cells):
+            base = i * stride + j
+            quads.append((base, base + stride, base + stride + 1, base + 1))
+
+    mesh = bpy.data.meshes.new("stretched_plane_mesh")
+    mesh.from_pydata(verts, [], quads)
+    mesh.update()
+
+    layer = mesh.uv_layers.new(name="SmartUV")
+    mesh.uv_layers.active = layer
+    for poly in mesh.polygons:
+        scale = 0.1 if poly.index == 0 else 1.0
+        origin_u = 0.0 + 2.0 * (poly.index % cells)
+        origin_v = 0.0 + 2.0 * (poly.index // cells)
+        corners = (
+            (origin_u, origin_v),
+            (origin_u, origin_v + scale),
+            (origin_u + scale, origin_v + scale),
+            (origin_u + scale, origin_v),
+        )
+        for k, li in enumerate(poly.loop_indices):
+            layer.data[li].uv = corners[k % 4]
+    mesh.update()
+
+    obj = bpy.data.objects.new("stretched_plane", mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def test_short_seam_mask_degrades_instead_of_raising():
+    """S26: una maschera `is_seam` piu' corta degli edge non deve far esplodere
+    `relief_cut_island` / `add_relief_seams` con IndexError: le due funzioni
+    devono dichiarare zero seam aggiunte (degradazione) e lasciare la maschera
+    com'e'."""
+    obj = None
+    try:
+        obj = _stretched_plane_grid()
+        mesh = obj.data
+        mesh_analysis_mod = module("mesh_analysis")
+        recovery = module("recovery")
+
+        mesh_analysis = mesh_analysis_mod.MeshAnalyzer.analyze(mesh)
+        assert getattr(mesh_analysis, "ok", False), (
+            "Analisi mesh fallita: %s"
+            % "; ".join(getattr(mesh_analysis, "errors", [])[:3])
+        )
+        edge_count = int(getattr(mesh_analysis, "edge_count", 0))
+        faces = list(range(len(mesh.polygons)))
+        uv_layer = mesh.uv_layers["SmartUV"]
+
+        # Maschera piena: la fixture deve far scattare davvero il taglio.
+        full = [False] * edge_count
+        added_full = recovery.relief_cut_island(
+            mesh, uv_layer, mesh_analysis, full, faces
+        )
+        assert isinstance(added_full, list) and added_full, (
+            "La fixture non fa scattare relief_cut_island (maschera piena "
+            "di %d edge): %r" % (edge_count, added_full)
+        )
+        assert any(bool(v) for v in full), (
+            "relief_cut_island non ha marcato nulla con la maschera piena"
+        )
+
+        full_cluster = [False] * edge_count
+        added_cluster = recovery.add_relief_seams(
+            mesh_analysis, full_cluster, faces, 15.0
+        )
+        assert added_cluster > 0, (
+            "La fixture non fa aggiungere seam da add_relief_seams con la "
+            "maschera piena: %d" % added_cluster
+        )
+
+        # Maschera piu' corta degli edge: degradazione dichiarata, non eccezione.
+        short = [False, False]
+        assert len(short) < edge_count, "La maschera corta non e' piu' corta"
+
+        added_short = recovery.relief_cut_island(
+            mesh, uv_layer, mesh_analysis, short, faces
+        )
+        assert added_short == [], (
+            "Con una maschera piu' corta degli edge relief_cut_island deve "
+            "dichiarare zero seam, ha restituito %r" % (added_short,)
+        )
+        assert short == [False, False], (
+            "relief_cut_island ha scritto fuori dalla maschera corta: %r" % (short,)
+        )
+
+        short_cluster = [False, False]
+        added_short_cluster = recovery.add_relief_seams(
+            mesh_analysis, short_cluster, faces, 15.0
+        )
+        assert added_short_cluster == 0, (
+            "Con una maschera piu' corta degli edge add_relief_seams deve "
+            "dichiarare zero seam, ha restituito %r" % (added_short_cluster,)
+        )
+        assert short_cluster == [False, False], (
+            "add_relief_seams ha scritto fuori dalla maschera corta: %r"
+            % (short_cluster,)
+        )
+    finally:
+        _remove(obj)
+
+
 if __name__ == "__main__":
     passed = 0
     failed = 0
     tests = (
         test_find_failed_islands_single_collapsed_face,
         test_add_relief_seams_closed_island,
+        test_short_seam_mask_degrades_instead_of_raising,
     )
     for test in tests:
         try:

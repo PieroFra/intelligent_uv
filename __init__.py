@@ -33,6 +33,8 @@ operators.py          the modal Run operator, seam marking, diagnostics
 ui.py                 sidebar panel
 """
 
+import sys
+
 import bpy
 
 # ---------------------------------------------------------------------------
@@ -105,6 +107,12 @@ CLASSES = (
 # `register()` cannot rely on it to find what the first one left behind.
 _registered_classes = []
 
+# The class `bpy.types.Scene.intelligent_uv_settings` was created for, or None
+# when that pointer does not exist. Rebuilding the pointer (and the class
+# behind it) for the class it already targets is what freed the instances the
+# callers were holding, see `register()` below.
+_pointer_class = None
+
 
 def _unregister_class_safe(cls):
     try:
@@ -124,8 +132,27 @@ def _registered_name(cls):
     return cls.__name__
 
 
+def _stale_load():
+    """True when another copy of this add-on is already loaded in the session.
+
+    Only `sys.modules` can answer that: Blender registers these classes under
+    their RNA identifier (`INTELLIGENT_UV_OT_run`, not the bl_idname
+    `intelligent_uv.run`) and never exposes the PropertyGroups at all, so
+    looking for them by name in `bpy.types` found nothing and the warning
+    below never fired (`_esperimenti/operatori/probe_typenames.py`). Two loads
+    of this file are two different module objects sharing one `__file__`.
+    """
+    current = sys.modules.get(__name__)
+    return any(
+        module is not current and getattr(module, "__file__", None) == __file__
+        for module in list(sys.modules.values())
+    )
+
+
 def register():
     """Registers every class and attaches the settings to the Scene."""
+    global _pointer_class
+
     # Dropping the pointer clears the settings stored on every scene, so their
     # values are read first and written back once the pointer is re-attached.
     snapshot = {}
@@ -156,8 +183,20 @@ def register():
         snapshot[scene] = values
 
     # The pointer must go before the PropertyGroup it points at is replaced,
-    # or the RNA reference outlives the class it targets.
-    if hasattr(bpy.types.Scene, "intelligent_uv_settings"):
+    # or the RNA reference outlives the class it targets. That is only true
+    # when the replacement really is a DIFFERENT class: on a second
+    # `register()` of this same module the PropertyGroup below is the very
+    # same class object, and destroying the pointer — or unregistering the
+    # class, measured with `_esperimenti/operatori/probe_pointer_keep.py` —
+    # frees the instances already handed out. The modal batch keeps one
+    # between timer ticks and then reads freed memory (crash). So: leave alone
+    # what already targets the class this register() is about to use.
+    keep_properties = (
+        _pointer_class is IntelligentUVProperties
+        and hasattr(bpy.types.Scene, "intelligent_uv_settings")
+    )
+
+    if not keep_properties and hasattr(bpy.types.Scene, "intelligent_uv_settings"):
         try:
             del bpy.types.Scene.intelligent_uv_settings
         except Exception:
@@ -170,16 +209,24 @@ def register():
     # types it does not expose under `bpy.types` (PropertyGroups above all)
     # cannot be found again by name.
     while _registered_classes:
-        _unregister_class_safe(_registered_classes.pop())
+        cls = _registered_classes.pop()
+        if keep_properties and cls is IntelligentUVProperties:
+            # Still registered and still pointed at by the Scene: unregistering
+            # it would invalidate every instance the callers are holding.
+            continue
+        _unregister_class_safe(cls)
 
-    # Anything still present under a registered name was left by another load
-    # of this add-on. Re-registering over it is safe; reloading its module
-    # would not be, so the user is told to restart rather than left with half
-    # of each version running.
-    stale = any(hasattr(bpy.types, _registered_name(cls)) for cls in CLASSES)
+    # An earlier load of this add-on in the same session leaves a second module
+    # object behind, one this module cannot unregister. Re-registering over its
+    # classes is safe; reloading its modules would not be, so the user is told
+    # to restart rather than left with half of each version running.
+    stale = _stale_load()
 
     try:
         for cls in CLASSES:
+            if keep_properties and cls is IntelligentUVProperties:
+                _registered_classes.append(cls)
+                continue
             if hasattr(bpy.types, _registered_name(cls)):
                 _unregister_class_safe(cls)
             bpy.utils.register_class(cls)
@@ -191,6 +238,7 @@ def register():
             bpy.types.Scene.intelligent_uv_settings = bpy.props.PointerProperty(
                 type=IntelligentUVProperties
             )
+            _pointer_class = IntelligentUVProperties
         for scene, values in snapshot.items():
             try:
                 settings = getattr(scene, "intelligent_uv_settings", None)
@@ -218,6 +266,12 @@ def register():
 
 def unregister():
     """Removes the Scene pointer first, then the classes it referenced."""
+    global _pointer_class
+
+    # Whatever happens below, the pointer this module vouched for is gone, and
+    # so is the class behind it: the next register() must not trust either.
+    _pointer_class = None
+
     if hasattr(bpy.types.Scene, "intelligent_uv_settings"):
         try:
             del bpy.types.Scene.intelligent_uv_settings
@@ -229,3 +283,7 @@ def unregister():
 
     for cls in reversed(CLASSES):
         _unregister_class_safe(cls)
+
+    # Nothing is registered any more: a following register() must not walk a
+    # list of classes it has already removed.
+    _registered_classes.clear()

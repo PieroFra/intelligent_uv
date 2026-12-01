@@ -17,8 +17,9 @@ exactly on request. Seams go into a boolean edge attribute rather than a Python
 list because the list would not survive saving the file, closing Blender and
 coming back to a preview still waiting to be judged.
 
-The backup lives on the mesh and is removed the moment the preview is accepted
-or discarded, so a file never carries a stale one around.
+The backup lives on the mesh and is removed the moment the preview is accepted,
+or when a discard has put both the UVs and the seams back. A discard that only
+half succeeded keeps it: it is then the only copy of what the run overwrote.
 """
 
 
@@ -232,17 +233,27 @@ def capture(mesh, uv_layer_name):
     return True, messages
 
 
-def revert(mesh, uv_layer_name):
-    """Undoes a previewed run completely. Returns (ok, messages)."""
-    messages = []
+def restore(mesh, uv_layer_name):
+    """
+    Undoes a previewed run and reports each part separately.
+
+    Returns (ok, results) where results is a list of (part, ok, message) and
+    ok is True only when every part came back. The backups are dropped only
+    then: while one restore has failed they are the last copy of what the run
+    overwrote, and deleting them turns a bad discard into lost work.
+    """
+    results = []
 
     ok_uv, message = restore_uv_layer(mesh, uv_layer_name)
-    messages.append(message)
+    results.append(("UVs", ok_uv, message))
 
     ok_seams, message = restore_seams(mesh)
-    messages.append(message)
+    results.append(("Seams", ok_seams, message))
 
-    clear_backups(mesh, uv_layer_name)
+    ok = ok_uv and ok_seams
+
+    if ok:
+        clear_backups(mesh, uv_layer_name)
 
     if hasattr(mesh, "update"):
         try:
@@ -251,4 +262,39 @@ def revert(mesh, uv_layer_name):
             # A: mesh.update() is not required on every Blender version.
             pass
 
-    return (ok_uv or ok_seams), messages
+    return ok, results
+
+
+def restore_messages(ok, results):
+    """
+    The lines to show after a restore, as (levels, message) pairs.
+
+    One line per part so the user can see which half came back, and a closing
+    line that admits it when the mesh is not as it was.
+    """
+    messages = []
+
+    for part, part_ok, message in results:
+        messages.append(({"INFO"} if part_ok else {"WARNING"},
+                         f"{part}: {message}"))
+
+    if ok:
+        messages.append(
+            ({"INFO"}, "Preview discarded; the mesh is back as it was."))
+    else:
+        failed = ", ".join(part for part, part_ok, _m in results if not part_ok)
+        messages.append(
+            ({"WARNING"},
+             f"Preview NOT undone: {failed} could not be restored. The "
+             "recorded copies were kept on the mesh and the preview is still "
+             "pending, so nothing is lost: put back what the restore could not "
+             "find (a renamed or deleted layer, for instance) and press "
+             "Discard again."))
+
+    return messages
+
+
+def revert(mesh, uv_layer_name):
+    """Undoes a previewed run completely. Returns (ok, messages)."""
+    ok, results = restore(mesh, uv_layer_name)
+    return ok, [message for _part, _part_ok, message in results]

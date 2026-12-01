@@ -364,6 +364,104 @@ def test_icosphere_skipped():
         _remove(obj)
 
 
+def _flat_tapered_strip(cols=8, narrow=0.1, wide=1.0):
+    """Strip quad dritta, larghezza rastremata lungo la colonna."""
+    verts = []
+    index = {}
+    faces = []
+
+    def vertex(col, row):
+        width = narrow + (wide - narrow) * (col / float(cols))
+        key = (float(col), round(width * row, 9), 0.0)
+        if key not in index:
+            index[key] = len(verts)
+            verts.append(key)
+        return index[key]
+
+    for col in range(cols):
+        faces.append(
+            (vertex(col, 0), vertex(col + 1, 0), vertex(col + 1, 1), vertex(col, 1))
+        )
+    mesh_data = bpy.data.meshes.new("tapered_strip")
+    mesh_data.from_pydata(verts, [], faces)
+    mesh_data.update()
+    return mesh_data
+
+
+def _distortion(mesh):
+    """(spread densita' max/min, errore d'angolo medio) del modulo distortion."""
+    layer = mesh.uv_layers.get("SmartUV")
+    assert layer is not None, "Layer SmartUV perso"
+    mesh_analysis = module("mesh_analysis").MeshAnalyzer.analyze(mesh)
+    assert getattr(mesh_analysis, "ok", False), "Analisi mesh fallita"
+    result = module("distortion").DistortionAnalyzer.analyze(
+        mesh, layer, mesh_analysis
+    )
+    if float(result.density_min) > 1e-12:
+        spread = float(result.density_max) / float(result.density_min)
+    else:
+        spread = float("inf")
+    return spread, float(result.angle_error_mean)
+
+
+def test_tapered_strip_not_worsened():
+    """S12: la griglia a passo uniforme non puo' rappresentare una strip
+
+    rastremata. Con UV iniziali esatte (proiezione XY, errore angolo 0 e
+    densita' uniforme) la rettifica le peggiora: deve invece lasciarle intatte.
+    """
+    obj = None
+    try:
+        bpy.ops.object.select_all(action="SELECT")
+        bpy.ops.object.delete(use_global=False)
+        mesh_data = _flat_tapered_strip()
+        obj = bpy.data.objects.new("tapered_strip", mesh_data)
+        bpy.context.scene.collection.objects.link(obj)
+        mesh = obj.data
+        layer = _fresh_uv_layer(mesh, "SmartUV")
+        utils = module("utils")
+        for poly in mesh.polygons:
+            start, end = utils.polygon_loop_range(poly)
+            for li in range(start, end):
+                co = mesh.vertices[mesh.loops[li].vertex_index].co
+                assert utils.set_loop_uv(layer, li, co.x, co.y), "Scrittura UV fallita"
+
+        _, island_analysis = _islands(obj)
+        assert len(island_analysis.islands) == 1, (
+            "Attesa una sola isola (strip aperta), trovate %d"
+            % len(island_analysis.islands)
+        )
+        faces = island_analysis.islands[0].get("faces", [])
+        assert len(faces) >= 6, "L'isola della strip ha meno di 6 facce"
+
+        spread_before, angle_before = _distortion(mesh)
+        assert spread_before <= 1.0 + 1e-6, (
+            "La fixture deve partire con densita' uniforme: spread=%r" % spread_before
+        )
+        assert angle_before <= 1e-6, (
+            "La fixture deve partire senza errore d'angolo: %r" % angle_before
+        )
+
+        result = module("straighten").straighten_islands(mesh, layer, island_analysis)
+        assert getattr(result, "ok", False), "straighten_islands fallito"
+
+        spread_after, angle_after = _distortion(mesh)
+        assert spread_after <= max(1.0 + 1e-6, spread_before * 1.02), (
+            "La rettifica peggiora la dispersione di densita' sulla strip "
+            "rastremata: %r -> %r (raddrizzate=%d warnings=%s)"
+            % (spread_before, spread_after, result.straightened_count,
+               repr(result.warnings))
+        )
+        assert angle_after <= angle_before + 1e-6, (
+            "La rettifica introduce errore d'angolo sulla strip rastremata: "
+            "%r -> %r gradi (raddrizzate=%d warnings=%s)"
+            % (angle_before, angle_after, result.straightened_count,
+               repr(result.warnings))
+        )
+    finally:
+        _remove(obj)
+
+
 if __name__ == "__main__":
     passed = 0
     failed = 0
@@ -371,6 +469,7 @@ if __name__ == "__main__":
         test_cylinder_strip_rectified,
         test_ngon_strip_skipped,
         test_icosphere_skipped,
+        test_tapered_strip_not_worsened,
     )
     for test in tests:
         try:

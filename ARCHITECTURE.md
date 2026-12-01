@@ -119,6 +119,14 @@ containment keeps the full data, because a nested island may contain exactly
 the point a trimmed island lost, a case the first version of the filter broke
 silently. Point contacts (islands touching at a margin) are not overlaps.
 
+Both tests need a *closed* outline, which is why the boundary extraction keeps
+one copy per side of an interior seam. An island record is a planner region, not
+a UV patch: `distortion_relief_cuts` adds seams inside a region and re-unwraps
+it, so the 3D edge joining the two UV pieces is used twice with two different UV
+pairs. Dropping both copies opened the outline and the even-odd probe answered
+at random — 37% of probe points wrong on a relief-cuts layout, which showed up
+as four "genuine overlaps" whose real intersection is 0.0 UV².
+
 ### The Run operator mixins: `batch.py`, `external.py`, `native.py`
 
 One 1200-line operator used to hold four unrelated jobs: draining a queue of

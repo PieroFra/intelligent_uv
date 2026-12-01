@@ -288,12 +288,18 @@ def do_pointer_removed():
 def do_double_register():
     """register() due volte di fila: la scena deve conservare il suo PropertyGroup.
 
-    Il secondo register() sostituisce le classi (e quindi il PropertyGroup) mentre
-    l'RNA della scena punta ancora alle vecchie: se il puntatore non viene
-    riagganciato, `Scene.intelligent_uv_settings` sparisce e ogni accesso
-    successivo solleva AttributeError. Il controllo parte da addon deregistrato e
-    ripulisce con unregister() anche quando fallisce, cosi' i controlli seguenti
-    trovano sempre una scena pulita.
+    Fino a 0.39.0 il secondo register() cancellava il PointerProperty e
+    derigistrava `IntelligentUVProperties`: la proprieta' tornava al suo posto,
+    ma l'istanza che un chiamante aveva gia' in mano veniva liberata, e leggerla
+    valeva un `EXCEPTION_ACCESS_VIOLATION` (S1, ora coperto da
+    tests/test_register_handles.py). Da quel fix puntatore e classe restano in
+    piedi quando mirano gia' al PropertyGroup di questo package: i valori
+    sopravvivono perche' sopravvive l'istanza, non perche' vengono ricopiati
+    sullo snapshot. Le asserzioni sono le stesse di prima — puntatore
+    riagganciato, proprieta' presente, valore conservato, scena ripulita da
+    unregister() — cosi' il controllo continua a valere in entrambi i mondi. Il
+    controllo parte da addon deregistrato e ripulisce con unregister() anche
+    quando fallisce, cosi' i controlli seguenti trovano sempre una scena pulita.
     """
     mod = package()
     failure = ""

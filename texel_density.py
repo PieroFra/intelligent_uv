@@ -209,9 +209,26 @@ class TexelDensityNormalizer:
             density = total_uv_area / total_mesh_area
             density_label = f"{density:.4f}"
 
+        # The shared target is measured in world units (`global_target_density`
+        # divides by `world_area`), while the per-island areas below come from
+        # the mesh in object space. Convert once, here: with max(|scale|)^2 the
+        # desired UV area is in the same units as the target, so the same
+        # declared density is really reached whatever the object scale.
+        area_scale = 1.0
+        obj_scale = getattr(obj, "scale", None)
+        if obj_scale is not None:
+            try:
+                area_scale = max(abs(float(component)) for component in obj_scale) ** 2
+            except (TypeError, ValueError):
+                area_scale = 1.0
+
+        if not math.isfinite(area_scale) or area_scale <= 1e-12:
+            area_scale = 1.0
+
         polygons = mesh.polygons
         loop_count = len(mesh.loops)
         normalized_count = 0
+        clamped_islands = 0
 
         # Bulk read: the whole layer is loaded once, scaled in memory and
         # written back once, instead of two RNA calls per loop.
@@ -223,11 +240,16 @@ class TexelDensityNormalizer:
             if uv_area <= 1e-8 or mesh_area <= 1e-8:
                 continue
 
-            desired_uv_area = density * mesh_area
-            scale = math.sqrt(desired_uv_area / uv_area)
+            desired_uv_area = density * mesh_area * area_scale
+            wanted_scale = math.sqrt(desired_uv_area / uv_area)
 
-            # Clamp to avoid destructive scaling on degenerate islands.
-            scale = max(0.05, min(20.0, scale))
+            # Clamp to avoid destructive scaling on degenerate islands. An
+            # island the clamp stops is NOT at the shared density, so it is
+            # counted and reported instead of being hidden behind a claim of
+            # complete normalization.
+            scale = max(0.05, min(20.0, wanted_scale))
+            if abs(scale - wanted_scale) > 1e-9:
+                clamped_islands += 1
 
             if abs(scale - 1.0) < 1e-4:
                 continue
@@ -279,6 +301,7 @@ class TexelDensityNormalizer:
                     "ok": False,
                     "message": "Normalization failed: bulk UV write refused.",
                     "normalized_islands": 0,
+                    "clamped_islands": clamped_islands,
                 }
 
         if hasattr(mesh, "update"):
@@ -289,11 +312,19 @@ class TexelDensityNormalizer:
                 # refuses in Edit Mode, where the edit mesh is authoritative anyway.
                 pass
 
+        message = (
+            f"Texel density normalized on {normalized_count} islands at "
+            f"{density_label} UV units^2 per world unit^2."
+        )
+        if clamped_islands:
+            message += (
+                f" {clamped_islands} island(s) clamped (scale limited to "
+                f"0.05..20x): they stay off the target density."
+            )
+
         return {
             "ok": True,
-            "message": (
-                f"Texel density normalized on {normalized_count} islands at "
-                f"{density_label} UV units^2 per world unit^2."
-            ),
+            "message": message,
             "normalized_islands": normalized_count,
+            "clamped_islands": clamped_islands,
         }
