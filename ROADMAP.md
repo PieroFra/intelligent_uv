@@ -842,3 +842,159 @@ parameter-by-parameter check on 2025.0.117. That content is superseded, not
 deleted from history: the changelog remains the record of what was built.
 Feature ideas are not scheduled here; if resumed, they must be re-checked
 against the code.
+
+---
+
+## 9. Cycle v0.40.0 — carrying the 29 fixes to a public release
+
+Cycle goal: make public the code `main` already carries. This cycle adds **no UV
+algorithm**. Its content is a renumbering, two rebuilt artifacts, two
+publication steps and four defects that live in the same files the release notes
+describe — so the 0.40.0 entry can stop calling "known issue" something that is
+one assertion away from being fixed.
+
+### 9.1 Starting point — class (a), read from this tree on 2026-12-01
+
+| Fact | Value | Source |
+|---|---|---|
+| Declared version | **0.39.0**, identical in manifest and `bl_info`; `blender_version_min` **4.2.0** | `blender_manifest.toml:4,12`; `__init__.py:85` |
+| Tag | `v0.39.0` → `3ebcdbd`. The 29-defect commit `955b90a` sits **after** the tag and carries no version of its own: 41 files changed, 6,391 insertions, 225 deletions | `git show --stat 955b90a` |
+| Changelog state | the 29 defects are recorded as **25 entries** under `## Unreleased` (23 Fixed, 2 Changed) | `CHANGELOG.md:3-97` |
+| Artifacts in `dist/` | both ZIPs generated **2026-11-27T18:39:09**, i.e. before `955b90a` (2026-12-01). The GitHub ZIP's `distortion.py` is 31,015 B while the tree has 41,947 B | `dist/intelligent_uv-0.39.0.files.txt:3,11` |
+| Verification record | `VERIFICATION.md` is titled and tabulated for **0.36.0** (ZIP, file list, clean-install hash); only the Gate Summary rows reach 2026-12-01 | `VERIFICATION.md:1,11,14,24` |
+| Suites | 200 checks in 42 suites; smoke 14/14; the tag gate measures the smoke total | `README.md:248-250`; `.opencode/verify.config.psd1:9` |
+| Extensions entry | 0.39.0 uploaded, status **Awaiting Review** — not publicly installable | owner report, class (b) until the page shows it |
+
+Consequence: the published artifact and the published source are two different
+programs. Anyone installing 0.39.0 today gets the pre-hunt code, and no number
+in the README describes what that ZIP does.
+
+### 9.2 The cycle, module by module
+
+Each module closes on a verdict line, never on prose. The order is load-bearing:
+M1–M3 produce the artifact, M4–M5 publish it, M6 rides on the same commit
+because the four defects are in files M2 already touches.
+
+| # | Module | What gets built | Why it is in this cycle | Closing verification |
+|---|---|---|---|---|
+| **M1** | Renumber to 0.40.0 | `blender_manifest.toml:4` and `__init__.py:85` say 0.40.0; the same string in `README.md`, in `VERIFICATION.md` and in `AGENTS.md:43` and `:33-37` (still describing the 0.36.0 release). New `tests/test_version_consistency.py` asserting manifest version == `bl_info` version == top `CHANGELOG.md` heading == `VERIFICATION.md` title | Without it the artifact built in M3 would ship over an existing published 0.39.0 under the same number, and Extensions rejects a duplicate version | `verify.ps1 -TaskTag rel-040-version -Suites test_version_consistency.py` → `VERIFY_OK \| passed=N \| failed=0` |
+| **M2** | Release record | `## Unreleased` becomes `## 0.40.0` with the 25 entries kept verbatim; `VERIFICATION.md` gets a 0.40.0 section: both ZIP sizes, SHA-256, file lists, the suite lines, the gate lines. Its 0.36.0 tables stay as history, relabelled | The record is the only place a reader can check a claim; today it points at a 0.36.0 artifact three releases back | `run_tests.ps1` → `RISULTATO passati=200 falliti=0 totale=200`; then the M1 test again |
+| **M3** | Rebuilt artifacts | `package_release.ps1` and `build_extension_native.ps1` run from a clean clone of the release commit; new `dist/*.files.txt` dated 2026-12-01; a check that each ZIP's `distortion.py`, `stacking.py`, `presets.py` and `uv_executor.py` hash equals the tree's | The current ZIPs predate all 29 fixes (`dist/…-0.39.0.files.txt:11`); publishing them would publish the defects | `gate_g3_native_install.ps1` → `G3_NATIVE OK \| …` on the new native ZIP; `sha256` of both ZIPs recorded in M2 |
+| **M4** | GitHub release v0.40.0 | Tag `v0.40.0` on the release commit, release notes = the M2 entries, assets = the two M3 ZIPs plus their `.sha256`. No code change rides along | The GitHub release is the edition with RizomUV and the FBX round trip; leaving it at 0.39.0 splits the project in two again | Re-download the published asset, compare SHA-256 with M2, install it on a clean profile: `intelligent_uv` panel populated, Check Mesh clean, `bl_info` reads 0.40.0 (class (c), dated log) |
+| **M5** | Extensions queue iteration | Decide and record one thing first: whether 0.40.0 is uploaded under the 0.39.0 review or after it clears, since a version in review cannot be silently superseded. Then upload the M3 native ZIP and answer the reviewer until the entry reads **Approved** with version 0.40.0 | The Extensions edition is the only zero-friction install path; while it sits in review the add-on is not publicly installable anywhere the README points at | Extensions page shows 0.40.0 **Approved**; install from the Extensions store on a clean Blender profile, panel and Run registered, no `rizomuv_*` module in the install folder; `run_ui_probe.ps1` → `UI_SUMMARY labels=91 flagged=0` |
+| **M6** | Four defects, closed | **D1** `_registered_name` (`__init__.py:127-132`) returns the operator's `bl_idname`, but Blender registers operators under the RNA identifier, so the `hasattr` pre-clean at `__init__.py:230` never matches and two registrations of the same operator collide with a `RuntimeError` instead of being replaced. **D2** `unregister()` (`__init__.py:284`) walks `CLASSES` instead of the tracked `_registered_classes`, so it removes classes it may never have registered and stops mid-loop on the first failure. **D3** a failed FBX import does not restore the active UV layer index: `import_snapshot` (`manual_io.py:167-189`) captures names, selection and active object, never `uv_layers.active_index`, and `undo_failed_import` (`manual_io.py:192-233`) therefore leaves the UV editor on a different layer than before the attempt. **D4** `DistortionAnalyzer.analyze` sets `result.ok = True` (`distortion.py:328`) with `nonfinite_faces > 0`, after warning at `distortion.py:235-240` that those faces will bake as garbage | Each sits in a file M2/README describe, each is one assertion wide, and three of the four are user-visible after a failure | One Red test per defect that fails before the patch and passes after: `test_register_handles.py` (D1), `test_registration_bookkeeping.py` (D2), `test_manual_io_guards.py` (D3), `test_distortion_nonfinite.py` (D4); then `verify.ps1 -TaskTag rel-040-defects -Suites test_register_handles.py,test_registration_bookkeeping.py,test_manual_io_guards.py,test_distortion_nonfinite.py` → `VERIFY_OK` |
+
+### 9.3 Defects deliberately left open in this cycle
+
+They are inherited by section 10 on purpose: each needs a decision, not a patch,
+and closing them here would delay the release for no gain in artifact honesty.
+
+| Open defect | Where it is | Why it waits | Moves to |
+|---|---|---|---|
+| Coverage `coverage` sums the tiles so it can read "162.0%" | `distortion.py:344-355` | the sum is the documented compatibility contract of 0.39.0; changing the returned number is a semantic change and belongs with the coverage work | 10.2 **R3**, **R8** |
+| "Another copy is loaded" sees only the same `__file__` | `__init__.py:145-148` | the realistic case is two different install folders, which needs a probe of `sys.modules` by package name; no gate can stage a second folder without touching the user's profile | 10.3 |
+| `stacking` refuses mirrored copies of symmetric islands | `stacking.py:670-675` | the write is guarded by an independent shape check plus rollback; the mirrored case is a signature decision, not a tolerance tweak | 10.3 |
+| Check on the real asset `PROP_Meccanico` never executed | absent from `docs/`; only `_esperimenti/` mentions it | running it by hand now produces one more one-off report instead of a repeatable gate | 10.2 **R1** |
+
+### 9.4 Exit criteria for v0.40.0
+
+- The M1 consistency test and the full `run_tests.ps1` are green on 5.2.0 LTS, and
+  the three verdict lines (M1, M2, M6) are quoted verbatim in `VERIFICATION.md`.
+- The two published artifacts are the M3 files, by SHA-256, on GitHub and on
+  Extensions; the Extensions entry reads **Approved**, not Awaiting Review.
+- No README or release-notes sentence quotes a number that no log in the tree
+  carries, and the four defects of 9.3 are named as open with their file:line.
+- Nothing in this cycle bumps `blender_version_min`: 4.2.0 stays declared and
+  4.2 LTS stays unexercised until **R2** produces a verdict line for it.
+
+---
+
+## 10. Cycle v0.50.0 — the gap between 0.40.0 and 1.0
+
+What 1.0 means here, and nothing more: a user on a documented Blender version
+opens a production asset, gets a layout with no silent failure and no destroyed
+data, and every number the documentation quotes can be re-measured by someone
+else. It is not a feature count, and it is not a claim that the algorithm is
+optimal. The items below are the gaps read in the code that stand between the
+0.40.0 tree and that sentence — no new UV idea is scheduled.
+
+### 10.1 The structural gaps, as read from the code
+
+| # | Gap | Evidence | Consequence today |
+|---|---|---|---|
+| **S1** | One real asset, once | the G1 rifle run is a report file (`VERIFICATION.md:93`); the suites run "on primitives and synthetic multi-material setups" (`README.md:233-236`); `PROP_Meccanico` is named only in `_esperimenti/` | "works on assets" rests on one asset and one afternoon |
+| **S2** | One Blender build | 4.2.0 is declared (`blender_manifest.toml:12`) and never exercised (`README.md:265-269`); the tag gate cannot even target another build because `RunnerArgs` is empty (`.opencode/verify.config.psd1:6`) and the runner is invoked with it (`verify.ps1:326`) | the minimum version is a promise with no evidence behind it |
+| **S3** | `target_coverage` does not mean coverage | `apply_target_coverage` scales the layout so its **bounding box** equals the target (`uv_executor.py:636-655,700`) and reports "scaled to 95% coverage" (`uv_executor.py:727`), while `measure_fill` measures **island area over the unit square** (`distortion.py:333-355`). The rifle measured 27.4–58.7% fill, mean 47.0% (`VERIFICATION.md:93`) | the operator reports a target it never reached, and the real number a user judges the tool by is the one nobody optimises |
+| **S4** | UDIM cannot serve a single-material mesh | `assign_by_material` is the only assignment (`udim.py:58-94`), and `apply` skips the pass when the assignment yields fewer than two tiles (`udim.py:183-189`) | the common production case — a sculpted prop with one material — gets no multi-tile layout at all, and each tile inherits the global packing instead of being packed per tile |
+| **S5** | No UV layer ownership | `uv_layer_name` is a free-text `StringProperty` (`properties.py:192-196`) drawn as a text box (`ui.py:428`); nothing enumerates the layers that exist, nothing says whether a run writes in place or creates a layer, and a typo silently leaves a second layer behind | the one thing the tool can destroy silently is the artist's existing UVs |
+| **S6** | Batch identity is the object name | the queue dedupes on `obj.name` (`operators/batch.py:61-72`); `obj.data.users` appears in the package only in a temp-data cleanup (`rizomuv_bridge.py:676`) | linked duplicates are unwrapped twice, and the second pass measures the first one's output |
+| **S7** | No programmatic entry point | every entry is an operator needing a view context; the only scripted caller re-implements layer lookup by hand (`tools/benchmark_uv.py:56-57,128-130`) and is excluded from the native build (`build_extension_native.ps1:149`) | every gate, benchmark and future CI copies pipeline wiring, and each copy drifts from the others |
+| **S8** | The report contradicts itself | `ok=True` with poisoned faces excluded (`distortion.py:235-240,328`); the 0.39.0 notes claim overlaps dropped to 0 (`CHANGELOG.md:113-114`) while the 2026-11-27 G1 row records 563 flagged pairs and 0 real ones at pixel level (`VERIFICATION.md:93`) | a user cannot tell which of two numbers in the same project to trust |
+
+### 10.2 The cycle, module by module
+
+Verification class is named per module: **headless** (a test or a driver run in
+background Blender), **tag gate** (`verify.ps1 -TaskTag …` verdict line),
+**probe UI** (`run_ui_probe.ps1`, `flagged=0`), **GUI gate** (a human, dated log),
+**real asset** (a named mesh outside the repository, JSON report kept).
+
+| # | Module | What gets built | Why it is here | Closing verification | Class |
+|---|---|---|---|---|---|
+| **R1** | Real-asset gate harness | `.opencode/scripts/gate_g1_assets.ps1` plus a headless driver: for each named asset — the CC0 rifle, `PROP_Meccanico`, one single-material organic mesh, one kitbash with several materials — open it, run the pipeline, and write a JSON with faces, islands, fill per tile, TD spread, angle error, overlap pairs and time. A comparer fails the run when a metric regresses past its stored baseline | S1. One asset is an anecdote; four with a stored baseline is a regression gate, and it is the only way R3/R4/R6 become measurable | Tag gate wrapping the driver: `verify.ps1 -TaskTag gate-g1-assets` → `VERIFY_OK`; then one GUI gate on `PROP_Meccanico` with `docs/GATE_G1_CHECKLIST.md`, verdict line and JSON kept | real asset + tag gate + GUI gate |
+| **R2** | Blender 4.2 LTS matrix | A build parameter threaded through the tag gate: `run_tests.ps1:2` already accepts `-Blender`, but `verify.ps1` passes only the empty `RunnerArgs` (`verify.ps1:326`), so the gate cannot target another build. Plus a matrix script that runs the suite and G3 on 4.2 LTS and 5.2 LTS and records the verdict line per build hash; every 4.2 break fixed with an explicit fallback (`try/except`, `getattr`), never a scattered version check | S2. A declared minimum that has never run is the first thing a reviewer tests | Two `RISULTATO passati=…` lines with different build hashes in the log, and `G3_NATIVE OK` for each edition on 4.2 LTS | headless + GUI gate |
+| **R3** | Coverage that means fill | Split the two numbers: keep the bounding-box scale as `bbox_scale`, drive the final scale from the measured fill with an iteration cap, and print both. The property name `target_coverage` stays (presets and saved `.blend` reference it, AGENTS.md §2) | S3. The message at `uv_executor.py:727` claims a target the code never measured; 47% on the rifle is the number to move | Headless test on three meshes asserting the reported fill is within 2 points of `distortion.measure_fill`; R1's asset JSON must show fill ≥ the stored baseline | headless + real asset |
+| **R4** | UDIM that serves one material | An island-count/area-driven tile assignment beside the material-driven one, per-tile packing so each tile is filled on its own rather than inheriting the global packing, `udim_max_tiles` respected, and the assignment exposed in the result for the report | S4. The flag exists, the UI offers it, and it does nothing for the most common production mesh | Headless test: one material, 40 islands, three tiles, per-tile fill ≥ the single-tile baseline; a real asset case in R1; GUI gate on `UV > Select Overlap` showing 0 | headless + real asset + GUI gate |
+| **R5** | UV layer ownership | An enum of the existing UV layers plus "create new", an explicit in-place/new choice, a pre-run line saying which layer will be written and which created, the backup path wired for in-place runs, and removal of the layer a failed run created | S5. Losing an artist's UVs is the one failure a 1.0 cannot ship | Probe UI on the enum (`UI_SUMMARY labels=N flagged=0`); headless tests for the in-place path, the missing-name path and the failed-run cleanup; a preset round-trip including `backup_uv_layer`, which is absent from `PRESET_KEYS` (`presets.py:40-102`) | probe UI + headless |
+| **R6** | Batch identity by mesh | Dedupe on the mesh data pointer, report "N objects, M meshes", apply the global density once per mesh, and say so in the batch summary | S6. Kitbash scenes are the normal input of a batch run; today the queue doubles the work and can report a success it obtained twice on one datablock | Headless test with three objects on one mesh: one unwrap pass, identical UVs on all three, summary naming one mesh; R1 asset case | headless + real asset |
+| **R7** | One entry point | `api.py` with `run_pipeline(obj, settings) -> dict`, used by the Run operator, by `tools/benchmark_uv.py` and by the R1 driver; no new dependency, no UI change | S7, and it is what makes the other modules testable in one place instead of three | Headless test comparing the API result dict with the operator's state on a primitive; the benchmark rerun that turns B1's 0.36 s endpoint into class (a) or deletes it (section 2) | headless |
+| **R8** | A report that does not contradict itself | `ok` stops being True next to excluded faces; the tile sum is reported as `coverage_sum` with the per-tile figure as the headline; the overlap number is only what survives the probe admissibility rule, with the discarded pairs counted separately | S8. Two numbers in this project already disagree in public, and a diagnostic that over-reports teaches users to ignore it | Headless tests pinning both numbers on a mixed finite/non-finite mesh and on a UDIM layout; one R1 run where the reported overlap count and the pixel-level check agree | headless + real asset |
+
+### 10.3 Defects inherited from 0.40.0
+
+| Open defect | Where it is | What closing it means | Verification |
+|---|---|---|---|
+| "Another copy is loaded" sees only the same `__file__` | `__init__.py:145-148` | probe `sys.modules` for a second module whose `__file__` points into a different folder but whose package name is the same; report the folder | headless test registering a stub module with a second path and asserting the notice fires |
+| `stacking` refuses mirrored copies of symmetric islands | `stacking.py:670-675` | decide the signature: a mirrored island is a legal copy when the shape check passes after reflection, and the rollback already knows how to undo a bad write | headless test on a mirrored pair, asserting the copy happens and the UV continuity check still passes |
+| Coverage `coverage` sums tiles for compatibility | `distortion.py:344-355` | fold into R8: keep the key, rename what it means, and make the headline per tile | covered by R8 |
+
+### 10.4 Non-goals that survive into 1.0
+
+- **No RizomUV parity claim on macOS or Linux.** The live link stays Windows-only
+  and requires a licensed install (section 6).
+- **No new dependency**, no rename of `intelligent_uv_settings`, the
+  `IntelligentUV_*` classes, the operator ids or `bl_category`.
+- **No performance figure** without a rerunnable log: B1 and B2 (section 2) are
+  settled by R7 or removed from every public sentence.
+- **No asset, screenshot or log published without G4.**
+- **No version number used to justify a module**: the number follows the verdict
+  lines, not the other way round.
+
+### 10.5 Exit criteria for 1.0
+
+- R1 green on four named assets with a stored baseline, and no metric regressed
+  against the 0.40.0 run.
+- R2 green on 4.2 LTS and 5.2 LTS, each with its own `RISULTATO` line and its own
+  `G3_NATIVE OK`.
+- R3–R8 closed, each with the verdict line it named above, and the 9.3 / 10.3
+  tables empty or explicitly waived by the owner in writing.
+- `VERIFICATION.md` describes the released artifact, and no sentence in
+  `README.md` quotes a number that no log in the tree carries.
+
+---
+
+## Appendix — revision 2026-12-01 (cycles v0.40.0 and v0.50.0)
+
+This revision appends two cycles and touches nothing above them: section 8 stays
+the record of the 0.34.0-era intentions, and the older appendix entries stay as
+written. Section 9 publishes the 29 fixes of commit `955b90a` — renumbering,
+rebuilt ZIPs, GitHub release, Extensions iteration — and closes four defects that
+are one assertion wide. Section 10 derives eight modules from gaps read in the
+tree rather than from a feature wish: one real asset is not a gate, 4.2.0 is
+declared and never run, `target_coverage` scales a bounding box while the report
+calls it coverage, UDIM cannot serve a one-material mesh, the target UV layer is
+free text, the batch dedupes on object names, there is no programmatic entry
+point, and two published numbers disagree with each other. Every module names the
+gate that closes it: a headless suite, a `verify.ps1` tag verdict, the UI probe,
+a dated GUI session, or a real-asset JSON compared against a baseline. Nothing
+here is implemented, scheduled or measured, and no version number in the code was
+changed by this revision.
