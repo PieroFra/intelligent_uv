@@ -847,6 +847,12 @@ against the code.
 
 ## 9. Cycle v0.40.0 — carrying the 29 fixes to a public release
 
+**Outcome, 2026-12-01.** M1-M4 executed: manifest and `bl_info` at 0.40.0,
+`tests/test_version_consistency.py` in place (4 checks), both artifacts rebuilt
+and verified, GitHub release `v0.40.0` published. M5 (Extensions) deliberately
+postponed by the owner: the queue entry stays at 0.39.0, Awaiting Review. The
+numbers are in `VERIFICATION.md` under 0.40.0.
+
 Cycle goal: make public the code `main` already carries. This cycle adds **no UV
 algorithm**. Its content is a renumbering, two rebuilt artifacts, two
 publication steps and four defects that live in the same files the release notes

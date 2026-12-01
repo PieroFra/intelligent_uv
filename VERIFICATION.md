@@ -1,8 +1,25 @@
-# Verification Record: Intelligent UV Mapping 0.36.0
+# Verification Record: Intelligent UV Mapping
 
-This file is the release verification record for v0.36.0: what was packaged
-and which automated suites ran against it. Every number below is read from a
+Release verification records, newest first. Every number below is read from a
 real log, hash file or verdict line, and each one names its source.
+
+## 0.40.0 - 2026-12-01
+
+| Item | Value | Source |
+|---|---|---|
+| ZIP (GitHub edition) | `dist/intelligent_uv-0.40.0.zip` (232797 bytes), 48 entries, 0 duplicates, folder `intelligent_uv/` | `package_release.ps1` PACKAGE/ZIP lines; entry list re-read with `System.IO.Compression` |
+| SHA-256 | `1c6cb584fed0b1b361da6e1e42cf16a07756799a49b099f68ed5b51bdccd1bf1` | `dist/intelligent_uv-0.40.0.sha256`, recomputed match |
+| ZIP (Native, Blender Extensions edition) | `dist/intelligent_uv-0.40.0-nativo-extension.zip` (198317 bytes), 44 entries, manifest and `__init__.py` at the root, 0 `rizomuv` entries | `build_extension_native.ps1` `EXTENSION_NATIVE_OK` line, rebuilt with `blender --command extension build` and TOML-parsed |
+| SHA-256 (native) | `8d6a53fcad614dcba558c298378ca763fb0542bee73b762e74f2a03947269b6e` | sidecar `.sha256`, recomputed match |
+| Automated suites | `TOTALE_RELEASE passati=204 falliti=0 totale=204 suite=43` on Blender 5.2.0 LTS | `.opencode/tests/release_0.40.0_all.txt`, one RISULTATO line per suite |
+| Gate | `VERDICT_VERIFIED | VERIFY_OK | passed=14 | failed=0 | diff=2 | index=UPDATED | build=SKIPPED | task=rel-040 | run=20261202001157-085cddc0 | verdict_file=MATCH` | `verify.ps1 -TaskTag rel-040 -MaxDiffLines 900` |
+| Version guard | manifest == `bl_info` == CHANGELOG heading == README badge and release tags, 4/4 | `tests/test_version_consistency.py` |
+| Blender Extensions | **not uploaded for 0.40.0**; the 0.39.0 entry is still `Awaiting Review` | owner decision, 2026-12-01 |
+
+The 29 defects behind this version are listed in `CHANGELOG.md` under 0.40.0;
+each one was reproduced before the patch and now has a regression check.
+
+## 0.36.0 - historical record
 
 ## Release Artifact (GitHub edition)
 

@@ -1,8 +1,8 @@
 schema_version = "1.0.0"
 
 id = "intelligent_uv"
-version = "0.39.0"
-changelog = "Smooth regions (max_angle < 30) are now cut with a clean planar split on the mid-plane instead of the angular fallback, removing mosaic fragmentation on spheres and curved surfaces; stricter sphere pipeline asserts."
+version = "0.40.0"
+changelog = "29 recorded defects fixed, each reproduced before the patch: a second registration no longer frees the scene settings, a failed FBX import leaves no half-modified UV layer, stacked and nested islands are no longer missed by the overlap probe, the seam planner is idempotent, presets keep the 11 settings they used to drop, and the batch run no longer reports failed islands on large meshes."
 name = "Intelligent UV Mapping"
 tagline = "Shape-clustering and curvature UV unwrapping with UDIM support"
 maintainer = "Pierfrancesco Diodato"
