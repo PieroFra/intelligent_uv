@@ -350,13 +350,14 @@ def _straighten_island(mesh, uv_layer, faces):
     j_vals = [cell[1] for cell in assigned.values()]
     grid_w = (max(i_vals) - min(i_vals) + 1) * mean_u
     grid_h = (max(j_vals) - min(j_vals) + 1) * mean_v
-    if grid_w <= 1e-12 or grid_h <= 1e-12:
+    if mean_u <= 1e-12 or mean_v <= 1e-12 or grid_w <= 1e-12 or grid_h <= 1e-12:
         return "degenerate grid extent"
 
     # Uniform scale: the straightened island keeps the original UV area, so
     # the average texel density is preserved (no squash: aspect is carried by
-    # mean_u / mean_v, the scale stays uniform).
-    scale = math.sqrt(old_area / (grid_w * grid_h))
+    # mean_u / mean_v, the scale stays uniform). For a non-rectangular grid the
+    # bounding extent overcounts cells, so scale against the cell count.
+    scale = math.sqrt(old_area / (len(assigned) * mean_u * mean_v))
     cell_u = mean_u * scale
     cell_v = mean_v * scale
     if not (math.isfinite(cell_u) and math.isfinite(cell_v)):

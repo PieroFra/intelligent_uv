@@ -18,13 +18,13 @@ def module(name):
 
 
 def _remove(obj):
+    mesh = getattr(obj, "data", None)
     try:
         if obj is not None:
             bpy.data.objects.remove(obj, do_unlink=True)
     except Exception:
         pass
     try:
-        mesh = getattr(obj, "data", None)
         if mesh is not None and getattr(mesh, "users", 1) == 0:
             bpy.data.meshes.remove(mesh)
     except Exception:

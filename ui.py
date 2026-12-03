@@ -183,9 +183,6 @@ class IntelligentUV_OT_ShowInfo(bpy.types.Operator):
             "wm.url_open", text="GitHub Repository", icon='URL',
         ).url = "https://github.com/PieroFra/intelligent_uv"
         row.operator(
-            "wm.url_open", text="Discord Profile", icon='URL',
-        ).url = "https://discord.com/users/1176582483165327382"
-        row.operator(
             "wm.url_open", text="Full GPL-3.0 License", icon='URL',
         ).url = "https://www.gnu.org/licenses/gpl-3.0.html"
 

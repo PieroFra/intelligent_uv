@@ -8,7 +8,7 @@ e i check F2 (contratto del live link RizomUV, senza lanciarlo), F3
 (preservazione delle seam messe a mano e guard del Edit Mode)
 e F4 (texel density globale multi-oggetto). L'ultimo controllo prova la firma
 inglese della UI (_EnglishLayout, popup License & Credits) con lingua italiana
-attiva, prima e dopo un secondo register().
+attiva, prima e dopo un ciclo unregister()/register().
 Non modifica il codice dell'addon: crea solo oggetti di scena e li
 elimina alla fine.
 
@@ -806,9 +806,9 @@ def pipeline_english_ui_and_credits():
     (a) translate=False su ogni chiamata testuale del pannello; (b) le
     etichette esplicite restano inglesi; (c) le property prive di text= ricevono
     il nome RNA inglese; (d) icon_only non inietta text=; (e) fallback pulito
-    senza translate su TypeError; (f) il popup emette autore, licenza e i tre
-    URL con translate=False; (g) dopo un secondo register() tutto continua a
-    funzionare identicamente.
+    senza translate su TypeError; (f) il popup emette autore, licenza e i due
+    URL con translate=False; (g) dopo un ciclo unregister()/register() tutto
+    continua a funzionare identicamente.
     """
     ui = module("ui")
     panel_cls = None
@@ -833,7 +833,6 @@ def pipeline_english_ui_and_credits():
     )
     url_needles = (
         "github.com/PieroFra/intelligent_uv",
-        "discord.com/users/1176582483165327382",
         "gnu.org/licenses/gpl-3.0.html",
     )
 
@@ -934,11 +933,12 @@ def pipeline_english_ui_and_credits():
         ))
         _check_urls(info_calls, "popup")
 
-        # (g) — doppio register(): pannello e popup continuano a funzionare
+        # (g) — ciclo unregister() + register(): pannello e popup continuano a funzionare
         mod = package()
+        mod.unregister()
         mod.register()
-        # Il secondo register() sostituisce le classi e ricostruisce il
-        # PropertyGroup: l'istanzi presa prima va ri-acquistata dalla scena,
+        # Il ciclo unregister() + register() ricostruisce classi e
+        # PropertyGroup: l'istanza presa prima va ri-acquistata dalla scena,
         # un suo riutilizzo dopo la sostituzione RNA crasha Blender.
         settings = _settings()
         settings.show_advanced = True
@@ -958,7 +958,7 @@ def pipeline_english_ui_and_credits():
         _check_urls(info_calls2, "popup/doppio register")
     finally:
         # Le preferenze si ripristinano sempre; le property si leggono dal
-        # PropertyGroup corrente (nuovo se il doppio register e' riuscito).
+        # PropertyGroup corrente (nuovo dopo unregister()/register()).
         prefs.view.use_translate_interface = previous_translate
         prefs.view.language = previous_lang
         try:
@@ -971,7 +971,7 @@ def pipeline_english_ui_and_credits():
 
     return ("{0} chiamate pannello + {1} popup: translate=False ovunque, "
             "etichette e nomi RNA inglesi, icon_only senza text=, fallback su "
-            "TypeError, credits completi, doppio register trasparente".format(
+            "TypeError, credits completi, ciclo unregister()/register() trasparente".format(
                 len(calls), len(info_calls)))
 
 

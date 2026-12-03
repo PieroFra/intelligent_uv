@@ -31,6 +31,7 @@ def test_default_pipeline_sphere():
     captured = []
     original_report = addon.IntelligentUV_OT_Run._report
     original_busy = addon.IntelligentUV_OT_Run._busy
+    obj = None
 
     try:
         # Sphere: 32 segments x 16 rings, radius as in
@@ -126,6 +127,22 @@ def test_default_pipeline_sphere():
     finally:
         addon.IntelligentUV_OT_Run._report = original_report
         addon.IntelligentUV_OT_Run._busy = original_busy
+        if obj is not None:
+            try:
+                mesh = obj.data
+                bpy.data.objects.remove(obj, do_unlink=True)
+                if mesh.users == 0:
+                    bpy.data.meshes.remove(mesh)
+            except Exception:
+                pass
+        for prop in settings.bl_rna.properties:
+            if (prop.identifier == 'rna_type' or prop.is_readonly
+                    or prop.type == 'COLLECTION'):
+                continue
+            try:
+                setattr(settings, prop.identifier, prop.default)
+            except Exception:
+                pass
         try:
             addon.unregister()
         except Exception:

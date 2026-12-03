@@ -993,7 +993,7 @@ def plan_seams(mesh_analysis, material_analysis, settings):
                     faces, face_vertices, edges_per_face
                 )
 
-                if chi >= 1:
+                if chi == 1:
                     result.discs += 1
                     continue
 

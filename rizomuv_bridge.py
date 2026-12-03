@@ -758,53 +758,59 @@ class RizomUVBridge:
         }
 
         # Stale output from an earlier run would be mistaken for a fresh result.
-        cls._remove_temp_files(ctx["import_path"], ctx["log_path"])
-
-        # 1. Seams + native pre-unwrap.
-        success, message = SeamMarker.mark_real_seams(obj.data, is_seam)
-        if not success:
-            raise RuntimeError(f"Unable to apply seams before FBX export: {message}")
-
-        seam_count = sum(1 for s in is_seam if s)
-        if seam_count == 0:
-            _say("WARNING", "No seams planned: RizomUV will receive a single UV shell.")
-
         try:
-            MinimalUVExecutor.execute_unwrap(
-                obj=obj,
-                settings=settings,
-                margin_uv=margin_result.margin_uv,
-                use_seams=seam_count > 0,
+            cls._remove_temp_files(ctx["import_path"], ctx["log_path"])
+
+            # 1. Seams + native pre-unwrap.
+            success, message = SeamMarker.mark_real_seams(obj.data, is_seam)
+            if not success:
+                raise RuntimeError(f"Unable to apply seams before FBX export: {message}")
+
+            seam_count = sum(1 for s in is_seam if s)
+            if seam_count == 0:
+                _say("WARNING", "No seams planned: RizomUV will receive a single UV shell.")
+
+            try:
+                MinimalUVExecutor.execute_unwrap(
+                    obj=obj,
+                    settings=settings,
+                    margin_uv=margin_result.margin_uv,
+                    use_seams=seam_count > 0,
+                )
+            except Exception as exc:
+                raise RuntimeError(f"Pre-unwrap before the FBX export failed: {exc}") from exc
+
+            # 2. Export the object alone, UVs included.
+            cls.export_object_fbx(obj, ctx["export_path"])
+
+            # 3. Lua script. Margins go in normalized UV units; kept minimal because
+            #    every extra parameter is a chance to hit a version mismatch.
+            margin_uv = float(margin_result.margin_uv)
+
+            lua_script = build_lua_script(
+                export_path=ctx["export_path"],
+                import_path=ctx["import_path"],
+                margin_uv=margin_uv,
+                texture_resolution=margin_result.texture_resolution,
+                margin_px=margin_result.margin_px,
             )
-        except Exception as exc:
-            raise RuntimeError(f"Pre-unwrap before the FBX export failed: {exc}") from exc
 
-        # 2. Export the object alone, UVs included.
-        cls.export_object_fbx(obj, ctx["export_path"])
+            with open(ctx["lua_path"], "w", encoding="utf-8") as lf:
+                lf.write(lua_script)
 
-        # 3. Lua script. Margins go in normalized UV units; kept minimal because
-        #    every extra parameter is a chance to hit a version mismatch.
-        margin_uv = float(margin_result.margin_uv)
+            ctx["command"] = cls.build_command(rz_path, ctx["lua_path"], settings)
 
-        lua_script = build_lua_script(
-            export_path=ctx["export_path"],
-            import_path=ctx["import_path"],
-            margin_uv=margin_uv,
-            texture_resolution=margin_result.texture_resolution,
-            margin_px=margin_result.margin_px,
-        )
+            if ctx["keep_temp"]:
+                print(f"[IUV_RIZOMUV] Command: {' '.join(ctx['command'])}")
+                print(f"[IUV_RIZOMUV] Lua script: {ctx['lua_path']}")
+                print(f"[IUV_RIZOMUV] Contents:\n{lua_script}")
 
-        with open(ctx["lua_path"], "w", encoding="utf-8") as lf:
-            lf.write(lua_script)
-
-        ctx["command"] = cls.build_command(rz_path, ctx["lua_path"], settings)
-
-        if ctx["keep_temp"]:
-            print(f"[IUV_RIZOMUV] Command: {' '.join(ctx['command'])}")
-            print(f"[IUV_RIZOMUV] Lua script: {ctx['lua_path']}")
-            print(f"[IUV_RIZOMUV] Contents:\n{lua_script}")
-
-        return ctx
+            return ctx
+        except Exception:
+            # Anything failing after ctx exists must still restore the user's
+            # selection and handle the temp files before the error propagates.
+            cls.cleanup(ctx, failed=True)
+            raise
 
     @classmethod
     def launch(cls, ctx):
@@ -982,10 +988,11 @@ class RizomUVBridge:
     @classmethod
     def execute(cls, obj, settings, is_seam, margin_result, report=None):
         """Blocking convenience wrapper around the phased API."""
-        ctx = cls.prepare(obj, settings, is_seam, margin_result, report)
+        ctx = None
         failed = False
 
         try:
+            ctx = cls.prepare(obj, settings, is_seam, margin_result, report)
             cls.launch(ctx)
 
             try:
@@ -1011,4 +1018,5 @@ class RizomUVBridge:
             raise RuntimeError(f"RizomUV Bridge failed: {exc}") from exc
 
         finally:
-            cls.cleanup(ctx, failed)
+            if ctx is not None:
+                cls.cleanup(ctx, failed)

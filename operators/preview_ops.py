@@ -54,6 +54,14 @@ class IntelligentUV_OT_Preview(bpy.types.Operator):
                 self.report({'ERROR'}, f"Could not switch to Object Mode: {exc}")
                 return {'CANCELLED'}
 
+        if bool(getattr(settings, "dry_run", False)):
+            self.report(
+                {'WARNING'},
+                "Dry run is enabled; preview was not started because nothing "
+                "would be written."
+            )
+            return {'CANCELLED'}
+
         ok, messages = preview.capture(obj.data, _target_layer(settings))
 
         if not ok:
@@ -67,12 +75,39 @@ class IntelligentUV_OT_Preview(bpy.types.Operator):
             return {'CANCELLED'}
 
         try:
-            bpy.ops.intelligent_uv.run()
+            status = bpy.ops.intelligent_uv.run()
         except Exception as exc:
             self.report({'ERROR'}, f"The run failed: {exc}")
             # The mesh may be half written; put it back rather than leaving a
             # preview the user did not get to see.
-            preview.revert(obj.data, _target_layer(settings))
+            reverted_ok, revert_msgs = preview.revert(
+                obj.data, _target_layer(settings))
+            if not reverted_ok:
+                for message in revert_msgs:
+                    self.report({'WARNING'}, message)
+            return {'CANCELLED'}
+
+        if status == {'RUNNING_MODAL'}:
+            self.report(
+                {'INFO'},
+                "Preview started asynchronously. Use Apply or Discard once "
+                "it finishes."
+            )
+            return {'FINISHED'}
+
+        if status != {'FINISHED'}:
+            reverted_ok, revert_msgs = preview.revert(
+                obj.data, _target_layer(settings))
+            if not reverted_ok:
+                for message in revert_msgs:
+                    self.report({'WARNING'}, message)
+                self.report(
+                    {'ERROR'},
+                    "The run was cancelled; preview could not be fully "
+                    "reverted."
+                )
+            else:
+                self.report({'ERROR'}, "The run was cancelled; preview reverted.")
             return {'CANCELLED'}
 
         self.report(

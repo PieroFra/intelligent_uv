@@ -5,7 +5,7 @@ Intelligent UV Mapping — CURVATURE ESTIMATOR
 Automatic curvature threshold estimation (Otsu on dihedral angles).
 """
 
-from .utils import angle_between_degrees
+from .utils import angle_between_degrees, normalize_vector
 
 try:
     import numpy as np
@@ -82,12 +82,17 @@ class CurvatureEstimator:
             len2 = np.sqrt(np.sum(n2 * n2, axis=1))
             denom = len1 * len2
 
-            valid = denom > 1e-12
+            valid = (
+                np.isfinite(denom)
+                & (denom > 1e-12)
+                & np.all(np.isfinite(n1), axis=1)
+                & np.all(np.isfinite(n2), axis=1)
+            )
             dot = np.zeros(len(pairs), dtype=np.float64)
             dot[valid] = np.sum(n1[valid] * n2[valid], axis=1) / denom[valid]
             dot = np.clip(dot, -1.0, 1.0)
 
-            return np.degrees(np.arccos(dot)).tolist()
+            return np.degrees(np.arccos(dot[valid])).tolist()
 
         angles = []
 
@@ -99,9 +104,12 @@ class CurvatureEstimator:
             if not (0 <= f1 < len(face_normals) and 0 <= f2 < len(face_normals)):
                 continue
 
-            angles.append(
-                angle_between_degrees(face_normals[f1], face_normals[f2])
-            )
+            n1 = normalize_vector(face_normals[f1])
+            n2 = normalize_vector(face_normals[f2])
+            if n1 is None or n2 is None:
+                continue
+
+            angles.append(angle_between_degrees(n1, n2))
 
         return angles
 

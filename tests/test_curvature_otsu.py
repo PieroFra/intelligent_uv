@@ -307,6 +307,39 @@ def test_soglia_sotto_il_floor_dichiarata():
         addon.unregister()
 
 
+def test_collect_angles_scalar_skips_degenerate_normals():
+    """Il percorso scalare salta normali nulle e non finite come il percorso numpy."""
+    import numpy as np
+
+    cls = estimator()
+
+    class FakeAnalysis:
+        def __init__(self, normals, pairs, normals_np):
+            self.face_normals = normals
+            self.faces_per_edge = pairs
+            self.face_normals_np = normals_np
+
+    normals = [
+        (0.0, 0.0, 1.0),
+        (0.0, 1.0, 0.0),
+        (0.0, 0.0, 0.0),
+        (float('nan'), 0.0, 1.0),
+        (float('inf'), 0.0, 0.0),
+    ]
+    pairs = [[0, 1], [0, 2], [2, 2], [0, 3], [0, 4]]
+
+    scalar_angles = cls.collect_angles(FakeAnalysis(normals, pairs, None))
+    numpy_angles = cls.collect_angles(
+        FakeAnalysis(normals, pairs, np.asarray(normals, dtype=np.float64)))
+    assert len(scalar_angles) == 1 and abs(scalar_angles[0] - 90.0) < 1e-9, (
+        f'Scalar fallback inatteso: {scalar_angles!r}')
+    assert len(numpy_angles) == 1 and abs(numpy_angles[0] - 90.0) < 1e-9, (
+        f'Numpy path inatteso: {numpy_angles!r}')
+
+    all_degen = cls.collect_angles(FakeAnalysis(normals, [[0, 2], [0, 3], [0, 4]], None))
+    assert all_degen == [], f'Solo coppie degeneri deve dare [], ottenuto {all_degen!r}'
+
+
 if __name__ == '__main__':
     passed = failed = 0
     tests = [
@@ -320,6 +353,7 @@ if __name__ == '__main__':
         test_bimodale_sotto_30_smooth_mesh_guard,
         test_controllo_sopra_30_gradi_taglia_seam,
         test_soglia_sotto_il_floor_dichiarata,
+        test_collect_angles_scalar_skips_degenerate_normals,
     ]
     for test in tests:
         try:

@@ -694,3 +694,18 @@ class NativePipelineMixin:
             f"margin {margin_result.margin_px}px @ {margin_result.texture_resolution} "
             f"({margin_result.margin_uv:.5f} UV)."
         )
+
+    # ------------------------------------------------------------------
+    # Native edition fallbacks
+    #
+    # The native edition strips the external engine mixin from the operator,
+    # so the two methods the shared pipeline calls there must exist here.
+    # ------------------------------------------------------------------
+
+    def _start_external(self, context, state, already_modal=False):
+        del context, state, already_modal
+        return None
+
+    def _cleanup_bridge(self, failed=False):
+        del failed
+        self._bridge_ctx = None

@@ -493,6 +493,9 @@ class DistortionAnalyzer:
                             uvs.append(uv)
 
                 uv_area = cls._polygon_area_2d(uvs) if len(uvs) >= 3 else 0.0
+                if not math.isfinite(uv_area):
+                    collapsed += 1
+                    continue
 
                 uv_total += uv_area
                 mesh_total += mesh_area

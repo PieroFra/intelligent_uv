@@ -176,6 +176,29 @@ try {
         if ($testsLeaks.Count -gt 0) { throw 'tests/ nello ZIP: ' + ($testsLeaks -join ', ') }
         $leaks = @($names | Where-Object { $excluded -contains [IO.Path]::GetFileName($_) })
         if ($leaks.Count -gt 0) { throw 'RizomUV nello ZIP: ' + ($leaks -join ', ') }
+        # Check espliciti: operators/external.py assente e gli helper di reset
+        # stato ancora definiti in operators/batch.py e operators/native.py.
+        if ($names -contains 'operators/external.py') {
+            throw 'Artefatto nativo contiene operators/external.py.'
+        }
+        $batchEntry = $zip.GetEntry('operators/batch.py')
+        if ($null -eq $batchEntry) { throw 'operators/batch.py assente dallo ZIP.' }
+        $readerB = New-Object IO.StreamReader($batchEntry.Open(), [Text.Encoding]::UTF8)
+        try { $batchZip = $readerB.ReadToEnd() } finally { $readerB.Dispose() }
+        foreach ($needle in @('def _release_timer', 'def _release_busy', 'def _end_progress')) {
+            if ($batchZip -notmatch [regex]::Escape($needle)) {
+                throw "operators/batch.py nello ZIP non definisce '$needle'."
+            }
+        }
+        $natEntry = $zip.GetEntry('operators/native.py')
+        if ($null -eq $natEntry) { throw 'operators/native.py assente dallo ZIP.' }
+        $readerN = New-Object IO.StreamReader($natEntry.Open(), [Text.Encoding]::UTF8)
+        try { $natZip = $readerN.ReadToEnd() } finally { $readerN.Dispose() }
+        foreach ($needle in @('def _cleanup_bridge', 'def _start_external')) {
+            if ($natZip -notmatch [regex]::Escape($needle)) {
+                throw "operators/native.py nello ZIP non definisce '$needle'."
+            }
+        }
         $capEntry = $zip.GetEntry('capabilities.py')
         $reader = New-Object IO.StreamReader($capEntry.Open(), [Text.Encoding]::UTF8)
         try { $capZip = $reader.ReadToEnd() } finally { $reader.Dispose() }
