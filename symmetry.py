@@ -124,9 +124,9 @@ def detect_symmetry(mesh_analysis, tolerance=None, min_coverage=0.8):
 
             candidates = []
             # The mirrored point can land either side of a bucket boundary.
-            for dx in (-1, 0, 1):
-                for dy in (-1, 0, 1):
-                    for dz in (-1, 0, 1):
+            for dx in range(-3, 4):
+                for dy in range(-3, 4):
+                    for dz in range(-3, 4):
                         candidates.extend(
                             grid.get((key[0] + dx, key[1] + dy, key[2] + dz), ())
                         )

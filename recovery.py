@@ -213,7 +213,7 @@ def relief_cut_island(mesh, uv_layer, mesh_analysis, is_seam, faces,
     chain = []
     used = set()
 
-    if edge_vertices:
+    if edge_vertices and 0 <= scored[0][0] < len(edge_vertices):
         # Seed with the highest-stretch edge, then extend the chain through
         # its own vertices while any unused interior edge touches it.
         seed = scored[0]

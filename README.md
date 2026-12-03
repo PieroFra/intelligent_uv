@@ -1,7 +1,7 @@
 # Intelligent UV Mapping: Blender Add-on
 
 [![Blender](https://img.shields.io/badge/Blender-4.2%20LTS%20%E2%80%94%205.2%2B-blueviolet)](https://www.blender.org)
-[![Version](https://img.shields.io/badge/version-0.40.0-brightgreen)](https://github.com/PieroFra/intelligent_uv/releases/tag/v0.40.0)
+[![Version](https://img.shields.io/badge/version-0.40.1-brightgreen)](https://github.com/PieroFra/intelligent_uv/releases/tag/v0.40.1)
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-blue)](LICENSE)
 [![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/PieroFra/badge.svg)](https://hub.xerj.org/contributors/PieroFra)
 [![Downloads](https://img.shields.io/github/downloads/PieroFra/intelligent_uv/total?label=downloads)](https://github.com/PieroFra/intelligent_uv/releases)
@@ -9,13 +9,13 @@
 Automated UV unwrapping for Blender: curvature-driven seam planning, island
 merging, texel density normalization, and an optional bridge to RizomUV.
 
-Version 0.40.0 · targets Blender 4.2+ · tested against Blender 5.2 LTS
+Version 0.40.1 · targets Blender 4.2+ · tested against Blender 5.2 LTS
 Author: Pierfrancesco Diodato · License: GPL-3.0-or-later
 
 Two editions are built from the same source. The full edition, which carries
 the optional RizomUV integration, is distributed through GitHub Releases
-(v0.40.0); it is not distributed on Blender Extensions for this version. The
-native edition for Blender Extensions (0.40.0, built by
+(v0.40.1); it is not distributed on Blender Extensions for this version. The
+native edition for Blender Extensions (0.40.1, built by
 `.opencode/scripts/build_extension_native.ps1`)
 physically excludes `rizomuv_bridge.py`, `rizomuv_link.py`,
 `rizomuv_script.py` and `manual_io.py` from the package, strips every
@@ -25,15 +25,12 @@ build unless a forensic scan of every `.py` and `.toml` inside the ZIP finds
 zero occurrences of RizomUV, `subprocess` or external-launcher references. The
 external engine is absent, not merely disabled.
 
-### Fixed in 0.40.0
+### Changed in 0.40.1
 
-29 recorded defects, each reproduced before the patch. The ones you are most
-likely to have hit: enabling the add-on twice no longer crashes Blender, a
-failed FBX import leaves no half-modified UV layer behind, islands stacked
-exactly on top of each other are no longer reported as "no overlaps", planning
-seams twice returns the same set, presets keep the 11 settings they used to
-drop, and a batch run no longer calls an island "failed" on a large mesh. The
-full list is in [CHANGELOG.md](CHANGELOG.md).
+Removed the Discord link from the License & Credits popup, added a GitHub
+Issues support URL to `blender_manifest.toml`, and simplified the
+`register()`/`unregister()` lifecycle in `__init__.py`. The full history is in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Demo
 
@@ -41,7 +38,7 @@ full list is in [CHANGELOG.md](CHANGELOG.md).
 
 https://github.com/user-attachments/assets/c66db9fe-29cb-4989-8cb7-426010e7efd8
 
-[Download the v0.40.0 Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v0.40.0)
+[Download the v0.40.1 Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v0.40.1)
 
 Credits: 3D Model: Damaged Helmet by theblueturtle_ (CC-BY 4.0)
 
@@ -99,7 +96,7 @@ Credits: 3D Model: Damaged Helmet by theblueturtle_ (CC-BY 4.0)
 
 ## Installation
 
-Install the release ZIP (`intelligent_uv-0.40.0.zip`, attached to the v0.40.0
+Install the release ZIP (`intelligent_uv-0.40.1.zip`, attached to the v0.40.1
 release on the GitHub releases page) through **Edit > Preferences > Add-ons >
 Install from Disk**, or copy the `intelligent_uv` folder into your Blender
 `scripts/addons` directory. The panel appears in the 3D View sidebar (N) under the
@@ -108,7 +105,7 @@ Install from Disk**, or copy the `intelligent_uv` folder into your Blender
 **Reinstalling requires restarting Blender.** The settings live in a
 `PropertyGroup` that `Scene.intelligent_uv_settings` points at; reloading the
 modules would leave that RNA pointer dangling, which crashes Blender instead
-of raising an error. `register()` warns when it detects a stale load.
+of raising an error.
 
 ---
 
@@ -137,8 +134,7 @@ tab. The whole workflow is in that panel:
    RizomUV** and **Keep RizomUV Open** as you prefer.
 4. **License & Credits**: the button at the bottom of the panel opens the
    author, the licence, a quick guide and links to the GitHub repository, the
-   Discord profile, the full GPL-3.0 text and the local README, CHANGELOG and
-   LICENSE files.
+   full GPL-3.0 text and the local README, CHANGELOG and LICENSE files.
 
 The default view holds the preset menu, **Unwrap**, **Preview**, **Check
 Mesh**, **Dry Run**, the **Layout** box (**Tex Size**, **Target Islands** with
@@ -213,8 +209,8 @@ defaults do not fit.
 ## Verification & Status
 
 - Smoke suite: **14/14**, 0 failed on Blender 5.2.0 LTS (headless log) over
-  import, registration including a second
-  `register()` call in the same session, the panel, the operators, the
+  import, registration including a
+  `unregister() + register()` cycle, the panel, the operators, the
   properties exposed in the UI and unregister.
 - Regression suite on 0.36.1: **passed=146, failed=0, 29 suites**
   (`.opencode/verdict.txt`, task `iuv-tests-full-1112-d`, run
@@ -255,8 +251,8 @@ Blender). Run it from the repository root with:
 powershell -NoProfile -ExecutionPolicy Bypass -File .opencode\scripts\run_tests.ps1
 ```
 
-Current state: **204 passing checks across 43 suites** (full regression of
-2026-12-01, `TOTALE_RELEASE passati=204 falliti=0 totale=204 suite=43`; smoke
+Current state: **232 passing checks across 44 suites** (full regression of
+2026-12-03 on Blender 5.2.0 LTS, `TOTALE_SUITE passati=232 falliti=0 totale=232 suite=44`; smoke
 14/14, pipeline 13/13, version guard 4/4). The suite covers registration,
 properties, the seam pipeline, UV layout, validation and the diagnostic
 operators; RizomUV integration remains uncovered because it needs the external
@@ -361,8 +357,7 @@ The full licence text is in [LICENSE](LICENSE). The **License & Credits** button
 at the bottom of the panel (`intelligent_uv.show_info`) opens the same
 information from inside Blender: version, author, licence, a quick guide, and
 links to the GitHub repository (https://github.com/PieroFra/intelligent_uv), the
-Discord profile (https://discord.com/users/1176582483165327382), the full
-GPL-3.0 text and the local README.md, CHANGELOG.md and LICENSE files.
+full GPL-3.0 text and the local README.md, CHANGELOG.md and LICENSE files.
 
 What comes from elsewhere, and what does not:
 

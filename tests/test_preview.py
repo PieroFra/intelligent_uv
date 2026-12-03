@@ -21,12 +21,15 @@ def module(name):
 
 def _remove(obj):
     try:
+        mesh = getattr(obj, "data", None)
+    except Exception:  # noqa: BLE001 - pulizia non deve far fallire il controllo
+        mesh = None
+    try:
         if obj is not None:
             bpy.data.objects.remove(obj, do_unlink=True)
     except Exception:  # noqa: BLE001 - pulizia non deve far fallire il controllo
         pass
     try:
-        mesh = getattr(obj, "data", None)
         if mesh is not None and getattr(mesh, "users", 1) == 0:
             bpy.data.meshes.remove(mesh)
     except Exception:  # noqa: BLE001 - pulizia non deve far fallire il controllo
@@ -376,6 +379,80 @@ def test_preview():
             pass
 
 
+def test_restore_clears_pending_when_no_prior_uv_and_run_cancelled():
+    """Senza layer UV preesistente ne' creato dal run, restore() pulisce pending."""
+    addon = importlib.import_module(PACKAGE)
+    addon.register()
+    obj = None
+    try:
+        obj = _cube()
+        mesh = obj.data
+        for _existing in list(mesh.uv_layers):
+            mesh.uv_layers.remove(_existing)
+        mesh.edges[0].use_seam = True
+
+        preview_mod = module("preview")
+        ok_c, msgs_c = preview_mod.capture(mesh, "SmartUV")
+        assert ok_c, "capture fallita: %s" % "; ".join(msgs_c)
+        assert preview_mod.has_pending(mesh), "has_pending atteso True dopo capture"
+        assert mesh.uv_layers.get("SmartUV") is None, "SmartUV non doveva esistere"
+        assert mesh.uv_layers.get("SmartUV" + preview_mod.UV_BACKUP_SUFFIX) is None, (
+            "backup UV inatteso senza layer preesistente")
+
+        mesh.edges[0].use_seam = False
+        ok_r, _results = preview_mod.restore(mesh, "SmartUV")
+        assert ok_r is True, "restore() doveva riuscire e sbloccare pending: %r" % (_results,)
+        assert not preview_mod.has_pending(mesh), "has_pending rimasto bloccato a True"
+        assert mesh.edges[0].use_seam is True, "seam preesistente non ripristinata"
+        return "restore senza layer preesistente ne' creato: pending pulito"
+    finally:
+        if obj is not None:
+            _remove(obj)
+        try:
+            addon.unregister()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def test_save_uv_layer_cleans_partial_backup_on_set_failure():
+    """Se set_loop_uv fallisce a meta', save_uv_layer rimuove il backup parziale."""
+    addon = importlib.import_module(PACKAGE)
+    addon.register()
+    obj = None
+    preview_mod = module("preview")
+    orig_set = preview_mod.set_loop_uv
+    try:
+        obj = _cube()
+        mesh = obj.data
+        for _existing in list(mesh.uv_layers):
+            mesh.uv_layers.remove(_existing)
+        uv_layer = _create_uv_layer(mesh, "SmartUV")
+        assert len(uv_layer.data) >= 2, "Cubo senza loop UV"
+
+        calls = [0]
+
+        def failing_set(layer, idx, u, v):
+            calls[0] += 1
+            if calls[0] >= 2:
+                return False
+            return orig_set(layer, idx, u, v)
+
+        preview_mod.set_loop_uv = failing_set
+        ok_s, msg_s = preview_mod.save_uv_layer(mesh, "SmartUV")
+        assert ok_s is False, "save_uv_layer deve fallire se set_loop_uv fallisce: %r" % msg_s
+        assert mesh.uv_layers.get("SmartUV" + preview_mod.UV_BACKUP_SUFFIX) is None, (
+            "backup UV parziale rimasto dopo fallimento di set_loop_uv")
+        return "save_uv_layer su fallimento set_loop_uv: backup parziale rimosso"
+    finally:
+        preview_mod.set_loop_uv = orig_set
+        if obj is not None:
+            _remove(obj)
+        try:
+            addon.unregister()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 if __name__ == "__main__":
     passed = 0
     failed = 0
@@ -383,6 +460,8 @@ if __name__ == "__main__":
         test_preview,
         test_revert_keeps_backups_when_restore_fails,
         test_discard_reports_partial_restore,
+        test_restore_clears_pending_when_no_prior_uv_and_run_cancelled,
+        test_save_uv_layer_cleans_partial_backup_on_set_failure,
     )
     for test in tests:
         try:

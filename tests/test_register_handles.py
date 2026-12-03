@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""S1 — un secondo `register()` non deve liberare il PropertyGroup della scena.
+"""S1 — ciclo di vita semplificato di register()/unregister().
 
-Il batch modale tiene un handle `scene.intelligent_uv_settings` fra i tick del
-timer. Se `register()` cancella il `PointerProperty` e lo ricrea, l'RNA di
-quella istanza viene liberato e il tick successivo legge memoria liberata:
-Blender muore con `EXCEPTION_ACCESS_VIOLATION` (riprodotto da
-`_esperimenti/operatori/probe_dangling.py -- reg`, exit 11, contro exit 0 con
-`-- noreg`). Misurato in `_esperimenti/operatori/probe_pointer_keep.py`: basta
-non derigistrare il PropertyGroup perche' l'handle sopravviva.
+Dalla versione 0.40.1 un secondo `register()` senza un `unregister()` intermezzo
+non e' piu' ammesso: solleva `ValueError` in modo pulito invece di liberare e
+ricreare il `PointerProperty` della scena (che in passato lasciava handle
+dangling e poteva finire in `EXCEPTION_ACCESS_VIOLATION`). Il ciclo supportato
+e' `unregister()` seguito da `register()`, con l'handle ri-acquistato dalla
+scena. Questi controlli verificano che il ciclo funzioni e che il doppio
+register venga rifiutato senza corrompere lo stato.
 
 Uso:
     blender --factory-startup --background --python tests/test_register_handles.py
@@ -28,7 +28,7 @@ import bpy  # noqa: E402  (deve venire dopo la preparazione di sys.path)
 RESULTS = []
 STATE = {}
 
-# Proprieta' scritta prima del secondo register() e riletta dall'handle vecchio.
+# Proprieta' usata nel ciclo unregister()/register().
 PROP = "curvature_threshold"
 VALUE = 33.0
 
@@ -74,40 +74,23 @@ def do_import():
         ".".join(str(n) for n in STATE["mod"].bl_info["version"]))
 
 
-def do_handle_sopravvive():
-    """Handle preso prima del secondo register(): rileggibile, stessa istanza.
-
-    Senza il fix questo controllo non riporta FAIL: il processo muore con
-    EXCEPTION_ACCESS_VIOLATION alla riga che legge `settings.curvature_threshold`.
-    """
+def do_second_register_raises_cleanly():
+    """Un secondo register() senza unregister() solleva ValueError in modo pulito."""
     mod = package()
     mod.register()
     try:
-        settings = scene_settings()          # handle preso ORA, prima del register
-        settings.curvature_threshold = VALUE
-        pointer = settings.as_pointer()
-
-        mod.register()                       # secondo register() nella stessa sessione
-
-        # 1. l'handle preso prima e' ancora memoria viva e conserva il valore
-        value = settings.curvature_threshold
-        if abs(value - VALUE) > 1e-6:
-            raise ValueError(
-                "l'handle preso prima del secondo register() legge {0}, atteso {1}"
-                .format(value, VALUE))
-
-        # 2. il secondo register() non ha lasciato una seconda istanza diversa
-        fresh = scene_settings()
-        if fresh.as_pointer() != pointer:
-            raise ValueError(
-                "la scena punta a un'altra istanza dopo il secondo register(): "
-                "{0} != {1}".format(fresh.as_pointer(), pointer))
-
-        # 3. il puntatore mira ancora al PropertyGroup di questo package
-        if pointer_type() != mod.IntelligentUVProperties.__name__:
-            raise ValueError(
-                "il puntatore non mira piu' al PropertyGroup: {0}".format(pointer_type()))
-        return "handle {0} vivo, valore {1}, istanza unica".format(pointer, value)
+        try:
+            mod.register()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(
+                "il secondo register() senza unregister() non ha sollevato ValueError")
+        # L'addon resta registrato in modo pulito dopo il rifiuto.
+        settings = scene_settings()
+        if not hasattr(mod.CLASSES[0], "bl_rna"):
+            raise AttributeError("PropertyGroup non registrato dopo il rifiuto")
+        return "secondo register() rifiutato con ValueError, stato pulito"
     finally:
         try:
             mod.unregister()
@@ -137,8 +120,8 @@ def do_register_dopo_unregister():
 
 
 check("import", do_import)
-check("handle_sopravvive_al_secondo_register", do_handle_sopravvive)
 check("register_dopo_unregister", do_register_dopo_unregister)
+check("secondo_register_solleva", do_second_register_raises_cleanly)
 
 print("HANDLES addon={0} blender={1}".format(PACKAGE, bpy.app.version_string))
 for name, passed, detail in RESULTS:

@@ -52,7 +52,12 @@ fails = []
 #    bl_ext.<repo>.intelligent_uv, quindi si accetta una chiave che termina
 #    con '.intelligent_uv' oppure la chiave esatta 'intelligent_uv'.
 _addon_keys = list(bpy.context.preferences.addons.keys())
-if not any(k == 'intelligent_uv' or k.endswith('.intelligent_uv') for k in _addon_keys):
+pkg_key = 'intelligent_uv'
+for _k in _addon_keys:
+    if _k == 'intelligent_uv' or _k.endswith('.intelligent_uv'):
+        pkg_key = _k
+        break
+if pkg_key not in _addon_keys:
     fails.append('estensione intelligent_uv non abilitata (chiavi addons: ' + ', '.join(_addon_keys) + ')')
 
 # 2) Operatore registrato: si interroga bpy.ops.intelligent_uv, non bpy.types.
@@ -85,23 +90,33 @@ try:
 except Exception as exc:
     fails.append('check registrazione fallito: ' + repr(exc))
 
-# 3) Nessun modulo RizomUV importabile (assenti fisicamente dal pacchetto).
+# 3) Nessun modulo escluso importabile (assenti fisicamente dal pacchetto).
+#    Si controllano entrambe le forme del nome: quella nativa 'intelligent_uv.<sub>'
+#    e quella dell'estensione abilitata '<pkg_key>.<sub>', dove pkg_key e' la chiave
+#    reale in preferences.addons (es. bl_ext.user_default.intelligent_uv).
 # find_spec: ModuleNotFoundError sul package padre e' assenza attesa = ok.
-for mod in ('intelligent_uv.rizomuv_bridge', 'intelligent_uv.rizomuv_link', 'intelligent_uv.rizomuv_script'):
-    try:
-        _spec = importlib.util.find_spec(mod)
-    except ModuleNotFoundError:
-        _spec = None
-    if _spec is not None:
-        fails.append('modulo importabile non atteso: ' + mod)
-    try:
-        __import__(mod)
-        fails.append('import riuscito non atteso: ' + mod)
-    except ModuleNotFoundError:
-        pass
-    except Exception:
-        # Presente ma rotto: comunque una violazione (deve proprio non esserci).
-        fails.append('modulo presente ma in errore: ' + mod)
+_excluded_subs = ('rizomuv_bridge', 'rizomuv_link', 'rizomuv_script',
+                  'operators.external', 'manual_io')
+_prefixes = ['intelligent_uv']
+if pkg_key not in _prefixes:
+    _prefixes.append(pkg_key)
+for _pref in _prefixes:
+    for _sub in _excluded_subs:
+        mod = _pref + '.' + _sub
+        try:
+            _spec = importlib.util.find_spec(mod)
+        except ModuleNotFoundError:
+            _spec = None
+        if _spec is not None:
+            fails.append('modulo importabile non atteso: ' + mod)
+        try:
+            __import__(mod)
+            fails.append('import riuscito non atteso: ' + mod)
+        except ModuleNotFoundError:
+            pass
+        except Exception:
+            # Presente ma rotto: comunque una violazione (deve proprio non esserci).
+            fails.append('modulo presente in errore: ' + mod)
 
 # 4) Nessun processo esterno avviato: il load non deve aver messo in sys.modules
 #    i launcher RizomUV e le proprieta' operatore non devono agganciare il bridge.
@@ -109,12 +124,39 @@ for mod in ('rizomuv_bridge', 'rizomuv_link', 'rizomuv_script'):
     if mod in sys.modules:
         fails.append('sys.modules contiene: ' + mod)
 
+# 5) Esecuzione runtime reale: un cubo primitivo deve uscire da run() con la UV
+#    map 'SmartUV' creata e l'operatore non deve restare in stato _busy.
+try:
+    bpy.ops.mesh.primitive_cube_add(size=2.0)
+    cube = bpy.context.view_layer.objects.active
+    try:
+        run_res = bpy.ops.intelligent_uv.run()
+        if run_res != {'FINISHED'}:
+            fails.append('run() non FINISHED: ' + repr(run_res))
+        if cube.data.uv_layers.get('SmartUV') is None:
+            fails.append('run() non ha creato la UV map SmartUV')
+        _pkg_mod = sys.modules.get(pkg_key)
+        if _pkg_mod is None:
+            fails.append('modulo ' + pkg_key + ' assente da sys.modules')
+        else:
+            _run_cls = getattr(_pkg_mod, 'IntelligentUV_OT_Run', None)
+            if _run_cls is None:
+                fails.append('classe IntelligentUV_OT_Run assente in ' + pkg_key)
+            elif getattr(_run_cls, '_busy', False):
+                fails.append('IntelligentUV_OT_Run._busy True dopo run()')
+    finally:
+        if cube is not None:
+            bpy.data.objects.remove(cube, do_unlink=True)
+except Exception as exc:
+    fails.append('check run() fallito: ' + repr(exc))
+
 if fails:
     with open(r'%(verdict)s', 'w', encoding='utf-8') as fh:
         fh.write('G3_NATIVE FAIL | ' + '; '.join(fails))
 else:
     with open(r'%(verdict)s', 'w', encoding='utf-8') as fh:
-        fh.write('G3_NATIVE OK | estensione abilitata, pannello e operatore run registrati, rizomuv_* assenti')
+        fh.write('G3_NATIVE OK | estensione abilitata, pannello e operatore run registrati, '
+                 'run() OK (SmartUV created), moduli esclusi assenti')
 '@ -replace [regex]::Escape('%(verdict)s'), $verdict | Set-Content -LiteralPath $check -Encoding UTF8
 
 $env:BLENDER_USER_RESOURCES = $prof

@@ -458,6 +458,86 @@ def test_curvature_clamp_note():
     return 'clamp note OK'
 
 
+def test_preview_dry_run_cancels_without_pending():
+    """Con dry_run=True Preview non avvia capture e resta non-pending."""
+    addon = importlib.import_module(PACKAGE)
+    addon.register()
+    obj = None
+    try:
+        obj = _make_sphere()
+        settings = bpy.context.scene.intelligent_uv_settings
+        _reset_settings(settings)
+        addon.IntelligentUV_OT_Run._busy = False
+        settings.dry_run = True
+
+        result = bpy.ops.intelligent_uv.preview()
+        assert result == {"CANCELLED"}, (
+            "preview con dry_run=True deve restituire CANCELLED: " + repr(result))
+        preview_mod = module("preview")
+        assert not preview_mod.has_pending(obj.data), (
+            "dry_run=True ha lasciato has_pending(mesh) == True")
+        return "preview dry_run CANCELLED senza pending OK"
+    finally:
+        _remove(obj)
+        try:
+            addon.unregister()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def test_preview_cancelled_run_without_prior_uv_clears_pending():
+    """Se run() cancella senza aver creato SmartUV, preview non resta bloccata in pending."""
+    addon = importlib.import_module(PACKAGE)
+    addon.register()
+    obj = None
+    try:
+        obj = _make_sphere()
+        settings = bpy.context.scene.intelligent_uv_settings
+        _reset_settings(settings)
+        addon.IntelligentUV_OT_Run._busy = False
+        # Oggetto attivo ma deselezionato + process_selected=True: Preview.poll passa,
+        # ma Run._build_queue non trova oggetti selezionati e cancella prima di creare SmartUV.
+        obj.select_set(False)
+        settings.process_selected = True
+
+        try:
+            result = bpy.ops.intelligent_uv.preview()
+        except RuntimeError:
+            result = {"CANCELLED"}
+        assert result == {"CANCELLED"}, (
+            "preview con run cancellato deve restituire CANCELLED: " + repr(result))
+        preview_mod = module("preview")
+        assert not preview_mod.has_pending(obj.data), (
+            "run cancellato senza UV preesistente ha lasciato has_pending == True")
+        assert obj.data.uv_layers.get("SmartUV") is None, (
+            "SmartUV creato inaspettatamente su run cancellato")
+
+        # Esegue anche il ramo status != {'FINISHED'} (senza eccezione da run()).
+        obj.select_set(True)
+        settings.process_selected = False
+        run_cls = addon.IntelligentUV_OT_Run
+        orig_build_queue = run_cls._build_queue
+        run_cls._build_queue = lambda self, ctx: None
+        try:
+            try:
+                result2 = bpy.ops.intelligent_uv.preview()
+            except RuntimeError:
+                result2 = {"CANCELLED"}
+        finally:
+            run_cls._build_queue = orig_build_queue
+        assert result2 == {"CANCELLED"}, (
+            "preview con status CANCELLED deve restituire CANCELLED: " + repr(result2))
+        assert not preview_mod.has_pending(obj.data), (
+            "ramo status != FINISHED ha lasciato has_pending == True")
+        return "preview run cancellato senza UV preesistente OK"
+    finally:
+        _remove(obj)
+        try:
+            addon.unregister()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 if __name__ == "__main__":
     passed = 0
     failed = 0
@@ -469,6 +549,8 @@ if __name__ == "__main__":
         test_preview_valid_mesh,
         test_preview_no_uv_mesh,
         test_preview_no_active_object,
+        test_preview_dry_run_cancels_without_pending,
+        test_preview_cancelled_run_without_prior_uv_clears_pending,
         test_apply_preview_valid_mesh,
         test_apply_preview_no_pending,
         test_apply_preview_no_active_object,

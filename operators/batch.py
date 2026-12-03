@@ -191,6 +191,50 @@ class BatchQueueMixin:
         return self._finish_batch(context, aborted=True)
 
     # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+
+    def _end_progress(self, context=None):
+        try:
+            wm = getattr(context, "window_manager", None) if context else None
+            if wm is None:
+                wm = bpy.context.window_manager
+            wm.progress_end()
+        except Exception:
+            # A: the progress bar is decoration. Blender has no progress
+            # context in every situation the operator can run from, and a
+            # missing one must never stop the work.
+            pass
+
+    def _release_timer(self, context):
+        if self._timer is not None:
+            try:
+                context.window_manager.event_timer_remove(self._timer)
+            except Exception:
+                # A: the timer may already be gone, which is the normal case when
+                # the operator is torn down twice. Removing it again is harmless.
+                pass
+            self._timer = None
+
+    def _release_busy(self, context):
+        """Unlocks the operator and tears down any modal state."""
+        type(self)._busy = False
+        try:
+            self._release_timer(context)
+        except Exception:
+            # Runs while tearing down after a failure. Anything raised here
+            # would replace the error being reported with a less useful one.
+            pass
+        try:
+            self._cleanup_bridge(failed=True)
+        except Exception:
+            # Runs while tearing down after a failure. Anything raised here
+            # would replace the error being reported with a less useful one.
+            pass
+        self._state = None
+        self._end_progress(context)
+
+    # ------------------------------------------------------------------
     # Single object
     # ------------------------------------------------------------------
 

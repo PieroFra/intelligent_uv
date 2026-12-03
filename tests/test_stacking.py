@@ -171,6 +171,7 @@ def test_stacking():
             obj.data, layer, island_analysis_after1, mesh_analysis, tolerance=0.02,
         )
         coords_after2 = _uv_coords(layer)
+        assert len(coords_after1) == len(coords_after2), "second stack_duplicates changed loop count"
         for i, ((u1, v1), (u2, v2)) in enumerate(zip(coords_after1, coords_after2)):
             assert abs(u1 - u2) <= UV_TOL and abs(v1 - v2) <= UV_TOL, (
                 "seconda chiamata ha cambiato coordinate al loop {0}: ({1}, {2}) vs ({3}, {4})".format(

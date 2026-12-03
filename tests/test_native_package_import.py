@@ -132,6 +132,7 @@ def test_copied_package_registers_and_runs_native():
     launches = []
     original_popen = subprocess.Popen
     original_system = os.system
+    original_startfile = getattr(os, "startfile", None)
 
     def refuse_launch(*args, **kwargs):
         launches.append(args[0] if args else kwargs.get("args"))
@@ -179,6 +180,8 @@ def test_copied_package_registers_and_runs_native():
 
         subprocess.Popen = refuse_launch
         os.system = refuse_launch
+        if original_startfile is not None:
+            os.startfile = refuse_launch
         for obj in list(bpy.context.scene.objects):
             obj.select_set(False)
         bpy.ops.mesh.primitive_cube_add(size=2.0, location=(0.0, 0.0, 0.0))
@@ -215,6 +218,8 @@ def test_copied_package_registers_and_runs_native():
     finally:
         subprocess.Popen = original_popen
         os.system = original_system
+        if original_startfile is not None:
+            os.startfile = original_startfile
         if cube is not None:
             bpy.data.objects.remove(cube, do_unlink=True)
         if module is not None:
@@ -232,9 +237,107 @@ def test_copied_package_registers_and_runs_native():
     assert not os.path.exists(temp_dir), "Directory temporanea non rimossa"
 
 
+def _strip_extension_native_files(copy_path):
+    """Applies the native extension exclusions/strips without injecting _start_external."""
+    for rel in (os.path.join("operators", "external.py"), "manual_io.py"):
+        target = os.path.join(copy_path, rel)
+        if os.path.exists(target):
+            os.remove(target)
+
+    run_path = os.path.join(copy_path, "operators", "run.py")
+    with open(run_path, "r", encoding="utf-8") as handle:
+        run_txt = handle.read()
+    run_txt = re.sub(r"(?m)^from \.external import ExternalEngineMixin\r?\n", "", run_txt)
+    run_txt = re.sub(r"(?m)^\s*ExternalEngineMixin,\r?\n", "", run_txt)
+    with open(run_path, "w", encoding="utf-8") as handle:
+        handle.write(run_txt)
+
+    init_path = os.path.join(copy_path, "__init__.py")
+    with open(init_path, "r", encoding="utf-8") as handle:
+        init_txt = handle.read()
+    init_txt = re.sub(r"(?m)^from \.manual_io import MANUAL_IO_CLASSES\r?\n", "", init_txt)
+    init_txt = init_txt.replace(" + MANUAL_IO_CLASSES", "")
+    with open(init_path, "w", encoding="utf-8") as handle:
+        handle.write(init_txt)
+
+    ui_path = os.path.join(copy_path, "ui.py")
+    with open(ui_path, "r", encoding="utf-8") as handle:
+        ui_txt = handle.read()
+    ui_txt = re.sub(
+        r"(?s)\r?\n        # RizomUV round trip: export, work by hand, import\..*?icon='FILEBROWSER',\r?\n        \)",
+        "",
+        ui_txt,
+    )
+    ui_txt = re.sub(r'(?s)\r?\n        col\.separator\(\)\r?\n        col\.prop\(settings, "use_rizomuv"\).*$', "\n", ui_txt)
+    ui_txt = re.sub(r"(?s)\r?\nfrom \.manual_io import \(.*?\r?\n\)\r?\n", "\n", ui_txt)
+    with open(ui_path, "w", encoding="utf-8") as handle:
+        handle.write(ui_txt)
+
+
+def test_extension_native_copy_without_external_or_manual_io():
+    temp_dir, copy_path = make_copy()
+    module = None
+    cube = None
+    try:
+        _strip_extension_native_files(copy_path)
+        assert not os.path.exists(os.path.join(copy_path, "operators", "external.py")), (
+            "operators/external.py ancora presente nella copia extension")
+        assert not os.path.exists(os.path.join(copy_path, "manual_io.py")), (
+            "manual_io.py ancora presente nella copia extension")
+
+        sys.path.insert(0, temp_dir)
+        module = importlib.import_module(COPY_NAME)
+        assert importlib.util.find_spec(COPY_NAME + ".operators.external") is None, (
+            "operators.external ancora importabile nella copia extension")
+        assert importlib.util.find_spec(COPY_NAME + ".manual_io") is None, (
+            "manual_io ancora importabile nella copia extension")
+
+        module.register()
+
+        for obj in list(bpy.context.scene.objects):
+            obj.select_set(False)
+        bpy.ops.mesh.primitive_cube_add(size=2.0, location=(0.0, 0.0, 0.0))
+        cube = bpy.context.view_layer.objects.active
+        assert cube is not None and cube.type == 'MESH', "Cubo di prova non creato"
+
+        module.IntelligentUV_OT_Run._busy = False
+        result = bpy.ops.intelligent_uv.run()
+        assert result == {'FINISHED'}, (
+            "run() senza operators/external.py fallito: " + repr(result))
+        assert cube.data.uv_layers.get("SmartUV") is not None, (
+            "run() senza operators/external.py non ha creato SmartUV")
+        assert module.IntelligentUV_OT_Run._busy is False, (
+            "Flag _busy rimasto True dopo run() senza operators/external.py")
+
+        prev_res = bpy.ops.intelligent_uv.preview()
+        assert prev_res == {'FINISHED'}, (
+            "preview() senza operators/external.py fallito: " + repr(prev_res))
+        disc_res = bpy.ops.intelligent_uv.discard_preview()
+        assert disc_res == {'FINISHED'}, (
+            "discard_preview() senza operators/external.py fallito: " + repr(disc_res))
+
+        module.unregister()
+        module = None
+    finally:
+        if cube is not None:
+            bpy.data.objects.remove(cube, do_unlink=True)
+        if module is not None:
+            module.IntelligentUV_OT_Run._busy = False
+            try:
+                module.unregister()
+            except Exception:
+                pass
+        purge_package(COPY_NAME)
+        if temp_dir in sys.path:
+            sys.path.remove(temp_dir)
+        remove_tree(temp_dir)
+    assert not os.path.exists(temp_dir), "Directory temporanea non rimossa"
+
+
 def main():
     tests = (test_copy_has_no_external_engine_files,
-             test_copied_package_registers_and_runs_native)
+             test_copied_package_registers_and_runs_native,
+             test_extension_native_copy_without_external_or_manual_io)
     passed = 0
     for test in tests:
         try:

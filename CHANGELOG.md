@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.40.1 - 2026-12-03
+
+**Changed**
+
+- Removed the Discord profile link from the License & Credits popup.
+- Added `support = "https://github.com/PieroFra/intelligent_uv/issues"` to
+  `blender_manifest.toml`.
+- Simplified `register()` and `unregister()` in `__init__.py` to register and
+  unregister classes and `Scene.intelligent_uv_settings` directly without
+  iterating over `bpy.data.scenes` or maintaining custom reload bookkeeping.
+
 ## 0.40.0 - 2026-12-01
 
 **Fixed**

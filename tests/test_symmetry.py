@@ -119,7 +119,7 @@ def test_symmetry():
         # Vengono aggiunti solo indici di edge nel range della maschera.
         added = [i for i, (before, after) in enumerate(zip(initial_mask, mask_first))
                  if after and not before]
-        assert all(0 <= i < len(initial_mask) for i in added), 'apply ha aggiunto edge fuori range'
+        assert len(mask_first) == len(initial_mask), 'apply ha cambiato la lunghezza della maschera'
         assert result_first.seams_added == len(added), 'Conteggio delle seam aggiunte incoerente'
         assert result_first.seams_added > 0, 'apply non ha aggiunto alcuna seam'
     finally:

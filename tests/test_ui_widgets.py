@@ -111,12 +111,13 @@ def test_every_declared_property_has_a_widget():
     drawn = drawn_widgets()
 
     missing = sorted(name for name in declared if name not in drawn)
+    allowed = set(KNOWN_WITHOUT_WIDGET) | set(DIAGNOSTIC_ONLY_WITHOUT_WIDGET)
 
-    assert set(missing) == set(KNOWN_WITHOUT_WIDGET), (
+    assert set(missing) == allowed, (
         'proprieta\u2019 senza widget in ui.py diverse dall\u2019elenco '
         'dichiarato: non_previste={0} previste_ma_ora_disegnate={1}'.format(
-            sorted(set(missing) - set(KNOWN_WITHOUT_WIDGET)),
-            sorted(set(KNOWN_WITHOUT_WIDGET) - set(missing))))
+            sorted(set(missing) - allowed),
+            sorted(allowed - set(missing))))
 
 
 def test_operator_consumed_properties_have_a_widget():

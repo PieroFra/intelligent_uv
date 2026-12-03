@@ -71,6 +71,10 @@ def save_seams(mesh):
             for i in range(count):
                 attribute.data[i].value = bool(edges[i].use_seam)
         except Exception as exc:
+            try:
+                attributes.remove(attribute)
+            except Exception:
+                pass
             return False, f"Could not record the seams: {exc}"
 
     return True, f"Recorded {sum(1 for e in edges if e.use_seam)} existing seams."
@@ -98,7 +102,8 @@ def restore_seams(mesh):
         # A: same fallback as above.
         try:
             for i in range(count):
-                edges[i].use_seam = bool(attribute.data[i].value)
+                flags[i] = bool(attribute.data[i].value)
+                edges[i].use_seam = flags[i]
         except Exception as exc:
             return False, f"Could not restore the seams: {exc}"
 
@@ -139,7 +144,12 @@ def save_uv_layer(mesh, name):
     for i in range(count):
         uv = loop_uv(source, i)
         if uv is not None:
-            set_loop_uv(backup, i, uv[0], uv[1])
+            if not set_loop_uv(backup, i, uv[0], uv[1]):
+                try:
+                    uv_layers.remove(backup)
+                except Exception:
+                    pass
+                return False, f"Could not preserve UV loop {i} of '{name}'."
 
     return True, f"Preserved the previous '{name}'."
 
@@ -159,6 +169,11 @@ def restore_uv_layer(mesh, name):
         if target is not None:
             uv_layers.remove(target)
             return True, f"Removed '{name}', which the preview created."
+        if has_pending(mesh):
+            # capture() ran with no pre-existing layer and the run was
+            # cancelled before creating it: nothing to put back, but the
+            # pending state must still be cleared.
+            return True, f"No UV layer '{name}' existed before or after the preview."
         return False, "Nothing to restore."
 
     if target is None:
@@ -170,7 +185,6 @@ def restore_uv_layer(mesh, name):
         if uv is not None:
             set_loop_uv(target, i, uv[0], uv[1])
 
-    uv_layers.remove(backup)
     return True, f"Restored the previous '{name}'."
 
 

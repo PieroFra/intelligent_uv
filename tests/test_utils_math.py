@@ -139,6 +139,13 @@ def test_angle_opposite_non_unit():
     assert abs(actual - 180.0) < 1e-9, 'Opposti non unitari devono dare 180 deg, ottenuto {}'.format(actual)
 
 
+def test_normalize_nonfinite_returns_none():
+    module = utils()
+    assert module.normalize_vector((float('nan'), 0.0, 0.0)) is None, 'NaN deve dare None'
+    assert module.normalize_vector((0.0, float('inf'), 0.0)) is None, '+Inf deve dare None'
+    assert module.normalize_vector((float('-inf'), 1.0, 0.0)) is None, '-Inf deve dare None'
+
+
 if __name__ == '__main__':
     passed = failed = 0
     tests = [
@@ -149,6 +156,7 @@ if __name__ == '__main__':
         test_normalize_non_unit,
         test_normalize_negative,
         test_normalize_3d,
+        test_normalize_nonfinite_returns_none,
         test_angle_parallel,
         test_angle_opposite,
         test_angle_orthogonal,

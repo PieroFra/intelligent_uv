@@ -7,6 +7,7 @@ Version-tolerant mesh API helpers and shared geometry maths.
 
 import array
 import math
+import sys
 from contextlib import contextmanager
 
 import bpy
@@ -224,13 +225,13 @@ def bulk_vertex_coords(mesh, vertex_count):
 
 def normalize_vector(vec):
     """Unit vector, or None when the input is degenerate."""
-    if not vec:
+    if vec is None or len(vec) == 0:
         return None
 
     x, y, z = float(vec[0]), float(vec[1]), float(vec[2])
     length = math.sqrt(x * x + y * y + z * z)
 
-    if length <= 1e-12:
+    if not math.isfinite(length) or length <= 1e-12:
         return None
 
     return (x / length, y / length, z / length)
@@ -290,12 +291,20 @@ def uv_editor_override():
 
     if area is not None:
         try:
-            with bpy.context.temp_override(window=window, area=area, region=region):
-                yield True
-            return
+            cm = bpy.context.temp_override(window=window, area=area, region=region)
+            cm.__enter__()
         except Exception:
             # A: the context override can fail when no suitable area exists.
             # The caller already knows it may not have a UV editor.
             pass
+        else:
+            try:
+                yield True
+            except BaseException:
+                if not cm.__exit__(*sys.exc_info()):
+                    raise
+            else:
+                cm.__exit__(None, None, None)
+            return
 
     yield False

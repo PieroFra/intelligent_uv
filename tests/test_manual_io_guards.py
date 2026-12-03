@@ -188,7 +188,7 @@ def test_export_refuses_mesh_without_faces():
         except OSError:  # noqa: PERF203 - se resta, il controllo lo vede
             pass
 
-        obj = _empty_mesh_object("SoloVertici")
+        obj = _empty_mesh_object("SoloVertici", keep_vertices=True)
         _select_only([obj], obj)
 
         result, error = _call(

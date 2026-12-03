@@ -29,9 +29,8 @@ import bpy  # noqa: E402  (deve venire dopo la preparazione di sys.path)
 STATE = {}
 RESULTS = []
 
-# Proprieta' usata per provare che i valori sopravvivono a un secondo register().
+# Proprieta' usata per verificare che il PropertyGroup torni completo dopo il ciclo.
 SNAPSHOT_PROP = "curvature_threshold"
-SNAPSHOT_VALUE = 42.0
 
 
 def check(name, fn):
@@ -285,37 +284,26 @@ def do_pointer_removed():
     return "puntatore rimosso"
 
 
-def do_double_register():
-    """register() due volte di fila: la scena deve conservare il suo PropertyGroup.
+def do_unregister_register():
+    """Ciclo unregister()/register(): puntatore e proprieta' restano validi.
 
-    Fino a 0.39.0 il secondo register() cancellava il PointerProperty e
-    derigistrava `IntelligentUVProperties`: la proprieta' tornava al suo posto,
-    ma l'istanza che un chiamante aveva gia' in mano veniva liberata, e leggerla
-    valeva un `EXCEPTION_ACCESS_VIOLATION` (S1, ora coperto da
-    tests/test_register_handles.py). Da quel fix puntatore e classe restano in
-    piedi quando mirano gia' al PropertyGroup di questo package: i valori
-    sopravvivono perche' sopravvive l'istanza, non perche' vengono ricopiati
-    sullo snapshot. Le asserzioni sono le stesse di prima — puntatore
-    riagganciato, proprieta' presente, valore conservato, scena ripulita da
-    unregister() — cosi' il controllo continua a valere in entrambi i mondi. Il
-    controllo parte da addon deregistrato e ripulisce con unregister() anche
-    quando fallisce, cosi' i controlli seguenti trovano sempre una scena pulita.
+    Dalla versione 0.40.1 il ciclo supportato e' `unregister()` seguito da
+    `register()`: il doppio register() senza unregister() e' rifiutato con
+    ValueError (coperto da tests/test_register_handles.py). Questo controllo
+    parte da addon deregistrato, verifica che il PointerProperty e la proprieta'
+    tornino disponibili e ripulisce con unregister() anche quando fallisce,
+    cosi' i controlli seguenti trovano sempre una scena pulita.
     """
     mod = package()
     failure = ""
     try:
         mod.register()
-        _scene_settings().curvature_threshold = SNAPSHOT_VALUE
+        mod.unregister()
         mod.register()
         settings = _scene_settings()
         if not any(p.identifier == SNAPSHOT_PROP for p in settings.bl_rna.properties):
             raise AttributeError(
-                "proprieta' '{0}' assente dopo il secondo register()".format(SNAPSHOT_PROP)
-            )
-        value = getattr(settings, SNAPSHOT_PROP)
-        if abs(value - SNAPSHOT_VALUE) > 1e-6:
-            raise ValueError(
-                "'{0}' non conservata: {1}".format(SNAPSHOT_PROP, value)
+                "proprieta' '{0}' assente dopo unregister/register".format(SNAPSHOT_PROP)
             )
     except Exception as exc:  # noqa: BLE001 - l'esito va riportato, non propagato
         failure = "{0}: {1}".format(type(exc).__name__, exc)
@@ -328,7 +316,7 @@ def do_double_register():
             failure = failure or "unregister non ha rimosso Scene.intelligent_uv_settings"
     if failure:
         raise RuntimeError(failure)
-    return "puntatore e proprieta' conservati, scena ripulita"
+    return "ciclo unregister()/register() pulito, puntatore e proprieta' OK, scena ripulita"
 
 
 check("compilazione", do_compile)
@@ -342,7 +330,7 @@ check("operatori", do_operators)
 check("proprieta", do_properties)
 check("unregister", do_unregister)
 check("pointer_rimosso", do_pointer_removed)
-check("doppio_register", do_double_register)
+check("unregister_register", do_unregister_register)
 check("re-register", do_register)
 check("unregister_finale", do_unregister)
 
