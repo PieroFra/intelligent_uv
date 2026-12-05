@@ -626,6 +626,13 @@ def run_relief_cuts(obj, state, report=None):
     for _score, _island_id, faces in candidates[:3]:
         backup = list(is_seam)
 
+        # Re-fetch the UV layer each iteration: _mark() / _unwrap() switch
+        # Edit/Object modes, which reallocates CustomData buffers in Blender 4.2
+        # and leaves any earlier MeshUVLoopLayer reference dangling.
+        uv_layer = _layer()
+        if uv_layer is None:
+            break
+
         try:
             added = recovery.relief_cut_island(
                 obj.data, uv_layer, mesh_analysis, is_seam, faces
