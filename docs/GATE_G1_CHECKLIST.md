@@ -2,7 +2,7 @@
 
 - **Date**: 2026-12-05
 - **Addon**: `Intelligent UV Mapping` (`intelligent_uv`) `1.0.0`
-- **Artifact Tested**: `dist/intelligent_uv-1.0.0.zip` (`244315` bytes, SHA-256 `b914f1235074f5665d64f97d4b8d8e6b555af6cb61664b6c5cf8a58eb6ac2ab4`) & `dist/intelligent_uv-1.0.0-nativo-extension.zip` (`209972` bytes, SHA-256 `a00fc201eba3df20adaf27590173b203023ed590d01946af3a42c1d7f864f213`)
+- **Artifact Tested**: `dist/intelligent_uv-1.0.0.zip` (`244432` bytes, SHA-256 `75530fa11a7c53cdac6c2f76ab90b923de1355c4522eee3bc6f98d9e861e5e1a`) & `dist/intelligent_uv-1.0.0-nativo-extension.zip` (`210091` bytes, SHA-256 `4bef17b74ad8457aa09d8c5a24c9a50f661a3f3f89fff7a8134ff7eeecef3cbf`)
 - **Blender**: `5.2.0 LTS` (`hash=fbe6228777e7`)
 - **Evidence Class**: `(b)` scripted runs in real Blender 5.2 GUI with isolated profiles (`BLENDER_USER_CONFIG`, `BLENDER_USER_SCRIPTS`, `GATE_STDOUT` redirected)
 

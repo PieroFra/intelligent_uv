@@ -7,10 +7,10 @@ real log, hash file or verdict line, and each one names its source.
 
 | Item | Value | Source |
 |---|---|---|
-| ZIP (GitHub edition) | `dist/intelligent_uv-1.0.0.zip` (244315 bytes), 49 files (45 `.py`, 4 docs), folder `intelligent_uv/` | `dist/intelligent_uv-1.0.0.files.txt` |
-| SHA-256 | `b914f1235074f5665d64f97d4b8d8e6b555af6cb61664b6c5cf8a58eb6ac2ab4` | `dist/intelligent_uv-1.0.0.sha256` |
-| ZIP (Native, Blender Extensions edition) | `dist/intelligent_uv-1.0.0-nativo-extension.zip` (209972 bytes), 0 `rizomuv` entries | `dist/intelligent_uv-1.0.0-nativo-extension.zip` |
-| SHA-256 (native) | `a00fc201eba3df20adaf27590173b203023ed590d01946af3a42c1d7f864f213` | `dist/intelligent_uv-1.0.0-nativo-extension.sha256` |
+| ZIP (GitHub edition) | `dist/intelligent_uv-1.0.0.zip` (244432 bytes), 49 files (45 `.py`, 4 docs), folder `intelligent_uv/` | `dist/intelligent_uv-1.0.0.files.txt` |
+| SHA-256 | `75530fa11a7c53cdac6c2f76ab90b923de1355c4522eee3bc6f98d9e861e5e1a` | `dist/intelligent_uv-1.0.0.sha256` |
+| ZIP (Native, Blender Extensions edition) | `dist/intelligent_uv-1.0.0-nativo-extension.zip` (210091 bytes), 0 `rizomuv` entries | `dist/intelligent_uv-1.0.0-nativo-extension.zip` |
+| SHA-256 (native) | `4bef17b74ad8457aa09d8c5a24c9a50f661a3f3f89fff7a8134ff7eeecef3cbf` | `dist/intelligent_uv-1.0.0-nativo-extension.sha256` |
 | UI Probe (`.opencode\scripts\run_ui_probe.ps1`) | `UI_SUMMARY labels=91 flagged=0 region_width=561 min_safe_width=422` (`it_IT` and `en_US`) | `%TEMP%\opencode\iuv_gui\ui_report.txt` |
 | G3 Native Install Gate (`.opencode\scripts\gate_g3_native_install.ps1`) | `G3_NATIVE OK \| estensione abilitata, pannello e operatore run registrati, run() OK (SmartUV created), moduli esclusi assenti` | `gate_g3_native_install.ps1` |
 | G1 Real Blender 5.2 GUI Gate | `bolt_action_rifle_7_62` (7/7 meshes, 19,985 faces, `check`, `diagnose`, `preview`/`discard_preview`, `run` with `0` inter-island overlaps), `showcase_pro.blend` (`PROP_Meccanico`, `PROP_CapsulaCurva` 3-tile UDIM `straddle=0`, multi-object + linked-dup batch `3 objects, 2 meshes`), `FortyCubes` 3-tile UDIM (`90.0%` fill, `straddle=0`, `uv.select_overlap()=0`), `use_uv_select_sync` preserved (`True` to `True`), `addon_disable` to `addon_enable` lifecycle `FINISHED`; intra-island `uv.select_overlap()` folds recorded in `docs/GATE_G1_CHECKLIST.md` | `docs/GATE_G1_CHECKLIST.md`, `%TEMP%\opencode\intelligent_uv_gui\` |
