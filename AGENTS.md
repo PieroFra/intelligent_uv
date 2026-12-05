@@ -102,7 +102,7 @@ Lo smoke test copre import, registrazione, pannello, operatori, proprietà e unr
   `register()` una seconda volta e controlla che `Scene.intelligent_uv_settings` sopravviva. Log
   `.opencode\tests\test_out.txt`: 14/14, 0 fallimenti. Restano scoperti pipeline UV e RizomUV.
 - Regressione completa v1.0.0 (2026-12-05, Blender 5.2.0 LTS):
-  **TOTALE_SUITE passati=257 falliti=0 totale=257 suite=51** (`smoke_test.py` 14/14,
+  **TOTALE_SUITE passati=260 falliti=0 totale=260 suite=51** (`smoke_test.py` 14/14,
   `pipeline_test.py` 13/13, `test_version_consistency.py` 4/4, piu' le nuove suite
   `test_api_pipeline.py`, `test_batch_mesh_identity.py`, `test_duplicate_copy_warning.py`,
   `test_overlap_admissibility.py`, `test_target_coverage_fill.py`,

@@ -251,10 +251,60 @@ def test_multi_material_udim_capped_wraps_all_materials():
     assert tiles == [(0, 0), (1, 0), (2, 0)], tiles
 
 
+def test_single_material_40_cubes_240_islands_zero_overlaps():
+    """40 disconnected single-material cubes (240 faces/islands) over 3 UDIM tiles."""
+    _addon()
+    api = importlib.import_module(PACKAGE + ".api")
+    _wipe()
+
+    verts = []
+    faces = []
+    cube_verts = [
+        (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0),
+        (0.0, 0.0, 1.0), (1.0, 0.0, 1.0), (1.0, 1.0, 1.0), (0.0, 1.0, 1.0),
+    ]
+    cube_faces = [
+        [0, 3, 2, 1], [4, 5, 6, 7],
+        [0, 1, 5, 4], [1, 2, 6, 5],
+        [2, 3, 7, 6], [3, 0, 4, 7],
+    ]
+    for i in range(40):
+        base = len(verts)
+        ox = float((i % 8) * 3)
+        oy = float((i // 8) * 3)
+        for vx, vy, vz in cube_verts:
+            verts.append((ox + vx, oy + vy, vz))
+        for cf in cube_faces:
+            faces.append([base + k for k in cf])
+
+    mesh = bpy.data.meshes.new("Cubes40_mesh")
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    mesh.materials.append(bpy.data.materials.new("Cubes40_Mat"))
+    obj = bpy.data.objects.new("Cubes40", mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    for item in list(bpy.context.view_layer.objects):
+        if item is not None:
+            item.select_set(item is obj)
+    bpy.context.view_layer.objects.active = obj
+
+    s = api.default_settings()
+    s.use_udim = True
+    s.udim_max_tiles = 3
+    res = api.run_pipeline(obj, settings=s)
+    assert res["ok"] is True, res["errors"]
+    assert res["fill"] is not None
+    assert 2 <= res["fill"]["tiles"] <= 3, res["fill"]
+    assert res["overlaps"]["real"] == 0, res["overlaps"]
+    tiles = _assert_tile_strictly_contained(obj.data, res["uv_layer"])
+    assert len(tiles) == res["fill"]["tiles"], tiles
+
+
 TESTS = [
     test_single_material_40_islands_3_udim_tiles,
     test_udim_material_mode_and_shelf_fallback,
     test_multi_material_udim_capped_wraps_all_materials,
+    test_single_material_40_cubes_240_islands_zero_overlaps,
 ]
 
 

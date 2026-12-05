@@ -7,7 +7,7 @@ logs. Feedback points to the GitHub Issues tracker.
 
 ## Draft 1: Reddit (r/blender, flair "Free Tools & Assets")
 
-### Title (96 chars)
+### Title (95 chars)
 
 Intelligent UV Mapping 1.0: curvature and VSA seam planning, UDIMs, and non-destructive preview
 
@@ -46,7 +46,7 @@ Here is what changed for 1.0.0:
 There is also a headless Python entry point (`api.py`) for batch scripts, and
 a Blender-only native build with zero external process code alongside the full
 GitHub build (which adds optional RizomUV export/import and bridge modes on
-Windows). Tested on Blender 5.2 LTS (257 checks across 51 test suites) and
+Windows). Tested on Blender 5.2 LTS (260 checks across 51 test suites) and
 targeted at Blender 4.2 LTS and up.
 
 If you also rig or animate in Blender, I maintain four other free GPL add-ons
@@ -65,9 +65,9 @@ v1.0.0 release (ZIPs + checksums): https://github.com/PieroFra/intelligent_uv/re
 Issues and bug reports: https://github.com/PieroFra/intelligent_uv/issues
 
 The four sibling GPL-3.0-or-later add-ons mentioned above:
-- bbone_to_bones: https://github.com/PieroFra/bbone_to_bones
-- CTRL_DEF: https://github.com/PieroFra/CTRL_DEF
-- A.C.T.D.: https://github.com/PieroFra/ACTD
+- bbone_to_bones: https://github.com/PieroFra/bbone-to-bones
+- CTRL_DEF: https://github.com/PieroFra/def-controller-auto
+- A.C.T.D.: https://github.com/PieroFra/auto-copy-transforms-def
 - FlexForge: https://github.com/PieroFra/FlexForge
 
 ---

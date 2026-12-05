@@ -27,11 +27,13 @@
 - `api.run_native_pipeline` refreshes `state["island_analysis"]` after packing, UDIM offsetting, and coverage scaling before running `build_final_report`, so overlap detection checks final UV bounding boxes instead of stale pre-pack coordinates, and `island_extraction._uv_area_and_stats` skips non-finite UV loops.
 - `api.run_pipeline(..., dry_run=True)` returns the resolved target UV layer name (`SmartUV.001` in `CREATE_NEW` mode) rather than the unresolved base name.
 - `tests/test_native_uv_baseline.py` switches `pack_islands` from `margin_method='FRACTION'` (which hangs Blender 5.2.0 LTS on a 6-island cube) to `margin_method='SCALED'`.
+- `udim.pack_per_tile` and `texture_sets.pack_per_material` temporarily disable `tool_settings.use_uv_select_sync` and isolate tile/material faces directly in `bmesh` face mode without upward vertex selection flush (replacing stale Object-mode `mesh.polygons` selection counts and headless-failing `uv.select_all` calls).
+- `symmetry.apply` now protects `material_analysis.material_boundary_edges` when `separate_by_material` is enabled, so mirroring seams on meshes with asymmetric material slots never removes a material cut and merges two materials into one island.
 
 **Tests**
 
-- `TOTALE_SUITE passati=257 falliti=0 totale=257 suite=51` on Blender 5.2.0 LTS (`smoke_test.py` 14/14, `pipeline_test.py` 13/13, `test_version_consistency.py` 4/4).
-- New regression suites: `tests/test_api_pipeline.py` (5/5), `tests/test_batch_mesh_identity.py` (2/2), `tests/test_duplicate_copy_warning.py` (2/2), `tests/test_overlap_admissibility.py` (4/4), `tests/test_target_coverage_fill.py` (2/2), `tests/test_udim_single_material.py` (3/3), `tests/test_uv_layer_ownership.py` (7/7), plus mirrored asymmetric trapezoid coverage in `tests/test_stacking_geometry.py` (5/5).
+- `TOTALE_SUITE passati=260 falliti=0 totale=260 suite=51` on Blender 5.2.0 LTS (`smoke_test.py` 14/14, `pipeline_test.py` 13/13, `test_version_consistency.py` 4/4).
+- New and updated regression suites: `tests/test_api_pipeline.py` (5/5), `tests/test_batch_mesh_identity.py` (2/2), `tests/test_duplicate_copy_warning.py` (2/2), `tests/test_overlap_admissibility.py` (4/4), `tests/test_target_coverage_fill.py` (2/2), `tests/test_texture_sets.py` (3/3), `tests/test_udim_single_material.py` (4/4), `tests/test_uv_layer_ownership.py` (7/7), plus mirrored asymmetric trapezoid coverage in `tests/test_stacking_geometry.py` (5/5).
 
 ## 0.40.1 - 2026-12-03
 

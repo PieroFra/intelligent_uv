@@ -338,6 +338,7 @@ def analyze_and_plan(obj, settings, context=None, report=None, mesh_analysis=Non
             symmetry.apply(
                 mesh_analysis, seam_plan.is_seam, settings,
                 report=report,
+                material_analysis=material_analysis,
             )
             seam_plan.seam_edges = {
                 i for i, flag in enumerate(seam_plan.is_seam) if flag
