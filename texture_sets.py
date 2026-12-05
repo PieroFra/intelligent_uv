@@ -82,9 +82,39 @@ def pack_per_material(obj, margin_uv, uv_layer_name, preserve_scale=True,
             report(level, message)
 
     original_index = getattr(obj, "active_material_index", 0)
+    scene = getattr(bpy.context, "scene", None)
+    tool_settings = getattr(scene, "tool_settings", None)
+    prev_sync = getattr(tool_settings, "use_uv_select_sync", None)
+    prev_select_mode = None
+    if tool_settings is not None and hasattr(tool_settings, "mesh_select_mode"):
+        try:
+            prev_select_mode = tuple(bool(m) for m in tool_settings.mesh_select_mode)
+        except Exception:
+            prev_select_mode = None
 
     try:
+        if tool_settings is not None and hasattr(tool_settings, "use_uv_select_sync"):
+            try:
+                tool_settings.use_uv_select_sync = False
+            except Exception:
+                pass
+        if tool_settings is not None and hasattr(tool_settings, "mesh_select_mode"):
+            try:
+                tool_settings.mesh_select_mode = (False, False, True)
+            except Exception:
+                pass
+
         with MinimalUVExecutor._edit_mode(obj):
+            import bmesh
+
+            bm = bmesh.from_edit_mesh(mesh)
+            bm.faces.ensure_lookup_table()
+            try:
+                bm.select_mode = {'FACE'}
+            except Exception:
+                pass
+            uv_lay = bm.loops.layers.uv.get(uv_layer_name) or bm.loops.layers.uv.active
+
             for index in range(slots):
                 try:
                     obj.active_material_index = index
@@ -95,22 +125,34 @@ def pack_per_material(obj, margin_uv, uv_layer_name, preserve_scale=True,
                 material = obj.material_slots[index].material
                 name = getattr(material, "name", f"slot {index}")
 
-                try:
-                    with bpy.context.temp_override(object=obj, active_object=obj):
-                        bpy.ops.mesh.select_all(action='DESELECT')
-                        bpy.ops.object.material_slot_select()
-                except Exception as exc:
-                    say("WARNING", f"Could not select '{name}': {exc}")
-                    continue
+                for v in bm.verts:
+                    v.select = False
+                for e in bm.edges:
+                    e.select = False
+
+                selected = 0
+                for f in bm.faces:
+                    sel = (f.material_index == index)
+                    f.select = sel
+                    if sel:
+                        selected += 1
+                    if uv_lay is not None:
+                        for loop in f.loops:
+                            if hasattr(loop, "uv_select_vert"):
+                                loop.uv_select_vert = sel
+                            if hasattr(loop, "uv_select_edge"):
+                                loop.uv_select_edge = sel
+                            uv_data = loop[uv_lay]
+                            if hasattr(uv_data, "select"):
+                                uv_data.select = sel
+                            if hasattr(uv_data, "select_edge"):
+                                uv_data.select_edge = sel
+                bmesh.update_edit_mesh(mesh, loop_triangles=False, destructive=False)
 
                 result.sets += 1
 
                 # An empty slot selects nothing, and packing nothing would
                 # report a success that never happened.
-                selected = sum(
-                    1 for poly in mesh.polygons
-                    if getattr(poly, "select", False)
-                )
                 if selected == 0:
                     result.skipped += 1
                     continue
@@ -118,13 +160,6 @@ def pack_per_material(obj, margin_uv, uv_layer_name, preserve_scale=True,
                 from .utils import uv_editor_override
 
                 with uv_editor_override() as has_uv_editor:
-                    try:
-                        bpy.ops.uv.select_all(action='SELECT')
-                    except (RuntimeError, AttributeError, TypeError):
-                        # A: UV selection needs a UV editor and is not always
-                        # available; the mesh selection still constrains it.
-                        pass
-
                     try:
                         bpy.ops.uv.pack_islands(
                             margin=island_margin,
@@ -159,6 +194,17 @@ def pack_per_material(obj, margin_uv, uv_layer_name, preserve_scale=True,
     except Exception as exc:
         say("WARNING", f"Texture set packing failed: {exc}")
     finally:
+        if tool_settings is not None:
+            if prev_sync is not None and hasattr(tool_settings, "use_uv_select_sync"):
+                try:
+                    tool_settings.use_uv_select_sync = prev_sync
+                except Exception:
+                    pass
+            if prev_select_mode is not None and hasattr(tool_settings, "mesh_select_mode"):
+                try:
+                    tool_settings.mesh_select_mode = prev_select_mode
+                except Exception:
+                    pass
         try:
             obj.active_material_index = original_index
         except Exception:

@@ -235,10 +235,122 @@ def test_texture_sets():
             pass
 
 
+def test_pack_per_material_direct_collapsed_uvs():
+    """Direct pack_per_material call packs both slots and separates collapsed UVs."""
+    addon = importlib.import_module(PACKAGE)
+    addon.register()
+    objects = []
+    try:
+        settings = _settings()
+        layer_name = str(getattr(settings, "uv_layer_name", "SmartUV") or "SmartUV")
+        obj = _make_cube_two_materials()
+        objects.append(obj)
+
+        layer = obj.data.uv_layers.new(name=layer_name)
+        obj.data.uv_layers.active = layer
+        # Place all 6 faces stacked on the exact same [0.1, 0.4]^2 square
+        square = ((0.1, 0.1), (0.4, 0.1), (0.4, 0.4), (0.1, 0.4))
+        for poly in obj.data.polygons:
+            for k, li in enumerate(poly.loop_indices):
+                layer.data[li].uv = square[k]
+        obj.data.update()
+
+        result = module("texture_sets").pack_per_material(
+            obj, 0.01, layer_name, preserve_scale=False, report=None,
+        )
+        assert result.sets == 2, f"Expected 2 sets, got {result.sets}"
+        assert result.packed == 2, f"Expected packed=2, got {result.packed} (skipped={result.skipped})"
+        assert result.skipped == 0, f"Expected skipped=0, got {result.skipped}"
+        assert any("3 faces packed." in m for m in result.messages), result.messages
+        assert not any("6 faces packed." in m for m in result.messages), result.messages
+
+        # Each material's 3 faces must no longer sit on top of each other
+        mat_mod = module("material_analysis").MaterialAnalyzer.analyze(obj)
+        ia = module("island_extraction").IslandExtractor.analyze(
+            obj, settings=settings, material_analysis=mat_mod,
+            region_ids=list(range(len(obj.data.polygons))),
+        )
+        groups = module("texture_sets").island_material_groups(ia, mat_mod)
+        detail = module("distortion").DistortionAnalyzer.find_real_overlaps_detailed(
+            obj.data, obj.data.uv_layers.get(layer_name), ia,
+        )
+        same_mat_overlaps = [
+            (a, b) for a, b in detail["overlaps"] if groups.get(a) == groups.get(b)
+        ]
+        assert not same_mat_overlaps, f"Intra-material overlaps after direct pack: {same_mat_overlaps}"
+        return "packed=2, skipped=0, intra-material overlaps=0"
+    finally:
+        for obj in objects:
+            _drop(obj)
+        try:
+            addon.unregister()
+        except Exception:
+            pass
+
+
+def test_texture_sets_subdivided_cube_three_materials_zero_overlaps():
+    """api.run_pipeline with texture_sets=True on 3-material subdivided cube."""
+    addon = importlib.import_module(PACKAGE)
+    addon.register()
+    objects = []
+    try:
+        api = module("api")
+        bpy.ops.mesh.primitive_cube_add(size=2.0, location=(0, 0, 0))
+        obj = bpy.context.object
+        objects.append(obj)
+        _activate(obj)
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.mesh.subdivide(number_cuts=1)
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        for i in range(3):
+            obj.data.materials.append(bpy.data.materials.new(f"SubMat{i}"))
+        for idx, poly in enumerate(obj.data.polygons):
+            poly.material_index = idx % 3
+        for layer in list(obj.data.uv_layers):
+            obj.data.uv_layers.remove(layer)
+
+        s = api.default_settings()
+        s.texture_sets = True
+        s.use_udim = False
+        res = api.run_pipeline(obj, settings=s)
+        assert res["ok"] is True, res["errors"]
+        assert res["overlaps"]["real"] == 0, res["overlaps"]
+
+        # Verify each material slot independently has 0 intra-set overlaps
+        uv_layer = obj.data.uv_layers.get(res["uv_layer"])
+        mat_mod = module("material_analysis").MaterialAnalyzer.analyze(obj)
+        ia = module("island_extraction").IslandExtractor.analyze(
+            obj, settings=s, material_analysis=mat_mod,
+            region_ids=list(range(len(obj.data.polygons))),
+        )
+        groups = module("texture_sets").island_material_groups(ia, mat_mod)
+        detail = module("distortion").DistortionAnalyzer.find_real_overlaps_detailed(
+            obj.data, uv_layer, ia,
+        )
+        same_mat_overlaps = [
+            (a, b) for a, b in detail["overlaps"] if groups.get(a) == groups.get(b)
+        ]
+        assert not same_mat_overlaps, f"Same-material overlaps found: {same_mat_overlaps}"
+        return f"faces={len(obj.data.polygons)}, overlaps=0"
+    finally:
+        for obj in objects:
+            _drop(obj)
+        try:
+            addon.unregister()
+        except Exception:
+            pass
+
+
 if __name__ == "__main__":
     passed = 0
     failed = 0
-    tests = (test_texture_sets,)
+    tests = (
+        test_texture_sets,
+        test_pack_per_material_direct_collapsed_uvs,
+        test_texture_sets_subdivided_cube_three_materials_zero_overlaps,
+    )
     for test in tests:
         try:
             detail = test()

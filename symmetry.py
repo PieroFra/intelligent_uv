@@ -363,7 +363,7 @@ def restore_topology_cuts(mesh_analysis, is_seam, result, report=None):
     return added
 
 
-def apply(mesh_analysis, is_seam, settings, report=None):
+def apply(mesh_analysis, is_seam, settings, report=None, material_analysis=None):
     """
     Detect and symmetrize in one call.
 
@@ -418,9 +418,15 @@ def apply(mesh_analysis, is_seam, settings, report=None):
         report,
     )
 
+    protected_seams = set(getattr(mesh_analysis, "existing_seams", ()) or ())
+    if material_analysis is not None and bool(getattr(settings, "separate_by_material", True)):
+        protected_seams.update(
+            getattr(material_analysis, "material_boundary_edges", ()) or ()
+        )
+
     mirrored, result.seams_removed = symmetrize_seams(
         mesh_analysis, is_seam, axis, edge_mirror,
-        protected=getattr(mesh_analysis, "existing_seams", ()) or (),
+        protected=protected_seams,
     )
     result.seams_added = mirrored
 

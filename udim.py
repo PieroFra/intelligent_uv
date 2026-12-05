@@ -297,7 +297,28 @@ def pack_per_tile(obj, uv_layer_name, island_analysis, assignments, margin_uv,
 
     # Try Blender's native packer per tile first; fall back per tile to the
     # deterministic shelf packer if the UV operator fails poll() headless.
+    scene = getattr(bpy.context, "scene", None)
+    tool_settings = getattr(scene, "tool_settings", None)
+    prev_sync = getattr(tool_settings, "use_uv_select_sync", None)
+    prev_select_mode = None
+    if tool_settings is not None and hasattr(tool_settings, "mesh_select_mode"):
+        try:
+            prev_select_mode = tuple(bool(m) for m in tool_settings.mesh_select_mode)
+        except Exception:
+            prev_select_mode = None
+
     try:
+        if tool_settings is not None and hasattr(tool_settings, "use_uv_select_sync"):
+            try:
+                tool_settings.use_uv_select_sync = False
+            except Exception:
+                pass
+        if tool_settings is not None and hasattr(tool_settings, "mesh_select_mode"):
+            try:
+                tool_settings.mesh_select_mode = (False, False, True)
+            except Exception:
+                pass
+
         with MinimalUVExecutor._edit_mode(obj):
             for tile in ordered_tiles:
                 tile_records = by_tile[tile]
@@ -310,6 +331,10 @@ def pack_per_tile(obj, uv_layer_name, island_analysis, assignments, margin_uv,
                 import bmesh
                 bm = bmesh.from_edit_mesh(mesh)
                 bm.faces.ensure_lookup_table()
+                try:
+                    bm.select_mode = {'FACE'}
+                except Exception:
+                    pass
                 uv_lay = bm.loops.layers.uv.get(uv_layer_name) or bm.loops.layers.uv.active
                 for v in bm.verts:
                     v.select = False
@@ -329,7 +354,6 @@ def pack_per_tile(obj, uv_layer_name, island_analysis, assignments, margin_uv,
                                 uv_data.select = sel
                             if hasattr(uv_data, "select_edge"):
                                 uv_data.select_edge = sel
-                bm.select_flush(True)
                 bmesh.update_edit_mesh(mesh, loop_triangles=False, destructive=False)
 
                 used_blender_pack = False
@@ -376,6 +400,18 @@ def pack_per_tile(obj, uv_layer_name, island_analysis, assignments, margin_uv,
             val = by_tile[tile]
             if isinstance(val, list):
                 by_tile[tile] = (val, True)
+    finally:
+        if tool_settings is not None:
+            if prev_sync is not None and hasattr(tool_settings, "use_uv_select_sync"):
+                try:
+                    tool_settings.use_uv_select_sync = prev_sync
+                except Exception:
+                    pass
+            if prev_select_mode is not None and hasattr(tool_settings, "mesh_select_mode"):
+                try:
+                    tool_settings.mesh_select_mode = prev_select_mode
+                except Exception:
+                    pass
 
     # Re-fetch UV layer reference after leaving Edit Mode (Blender reallocates
     # loop customdata pointers across mode transitions).

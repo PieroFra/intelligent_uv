@@ -1,8 +1,8 @@
-# Gate G1 + G3 Real Blender 5.2 GUI Checklist — `intelligent_uv` `1.0.0`
+# Gate G1 + G3 Real Blender 5.2 GUI Checklist - `intelligent_uv` `1.0.0`
 
 - **Date**: 2026-12-05
 - **Addon**: `Intelligent UV Mapping` (`intelligent_uv`) `1.0.0`
-- **Artifact Tested**: `dist/intelligent_uv-1.0.0.zip` (`243582` bytes, SHA-256 `27c73cc20627e62d4e544dd6c19483fbbe30228a395e98af3f97d9a12edc4469`) & `dist/intelligent_uv-1.0.0-nativo-extension.zip` (`209229` bytes, SHA-256 `b84e40f5e079055661540088e9b05748f8bd4c9ed9648d2598dc92f621d2984e`)
+- **Artifact Tested**: `dist/intelligent_uv-1.0.0.zip` (`244315` bytes, SHA-256 `b914f1235074f5665d64f97d4b8d8e6b555af6cb61664b6c5cf8a58eb6ac2ab4`) & `dist/intelligent_uv-1.0.0-nativo-extension.zip` (`209972` bytes, SHA-256 `a00fc201eba3df20adaf27590173b203023ed590d01946af3a42c1d7f864f213`)
 - **Blender**: `5.2.0 LTS` (`hash=fbe6228777e7`)
 - **Evidence Class**: `(b)` scripted runs in real Blender 5.2 GUI with isolated profiles (`BLENDER_USER_CONFIG`, `BLENDER_USER_SCRIPTS`, `GATE_STDOUT` redirected)
 
@@ -19,16 +19,16 @@
 - [x] Clean install of `dist/intelligent_uv-1.0.0.zip` via `bpy.ops.preferences.addon_install` + `addon_enable` in isolated profile (`%TEMP%\opencode\intelligent_uv_gui\`)
 - [x] Panel `VIEW3D_PT_intelligent_uv` (`Intelligent UV` sidebar tab) polls True and renders cleanly (`panel_before.png`, `panel_after.png`)
 - [x] **`bolt_action_rifle_7_62_1k.gltf` (7 meshes, 19,985 faces)**:
-  - [x] `intelligent_uv.check` + `intelligent_uv.diagnose` -> `FINISHED`
-  - [x] `intelligent_uv.preview` -> `intelligent_uv.discard_preview` -> `FINISHED`, seams (`0 -> 0`) and UV layers (`['UVMap']`) restored cleanly
-  - [x] `intelligent_uv.run` (`process_selected=True`, real GUI `uv.pack_islands`) -> `Info: Batch finished (7 objects, 7 meshes) — 7 completed, 0 failed.`
+  - [x] `intelligent_uv.check` + `intelligent_uv.diagnose`: `FINISHED`
+  - [x] `intelligent_uv.preview` then `intelligent_uv.discard_preview`: `FINISHED`, seams (`0` to `0`) and UV layers (`['UVMap']`) restored cleanly
+  - [x] `intelligent_uv.run` (`process_selected=True`, real GUI `uv.pack_islands`): `Info: Batch finished (7 objects, 7 meshes) — 7 completed, 0 failed.`
   - [x] `find_real_overlaps_detailed` = `0` inter-island overlaps on all 7 meshes (`inter_hits=0` verified geometrically across all 7 meshes)
   - [ ] `uv.select_overlap()` in UV Editor: `0` on 4 meshes (`bolt_a`, `wrap`, `bullet_54mm`, `trigger`), non-zero intra-island self-overlaps on 3 meshes (`bolt_action_rifle_7_62`: `26` faces / `intra_hits=20`; `scope`: `15` grazing faces / `intra_hits=0`; `bolt_b`: `13` faces / `intra_hits=6`; all `inter_hits=0`)
 - [x] **`showcase_pro.blend` (`load_ui=False`, real GUI)**:
   - [x] `PROP_Meccanico` (`4,500` faces, `1,364` packed islands): `32.2%` coverage, `0.1%` TD spread, `0.8 deg` mean / `3.6 deg` max angle error, `0` inter-island overlaps (`1,266` bbox candidates cleared); `uv.select_overlap()` selected `8` (`17` in `partb`) intra-island self-overlap faces (`inter_island_bbox_hits_with_sel=0`)
   - [x] `PROP_CapsulaCurva` (`8,192` faces, `24` packed islands, `use_udim=True, udim_max_tiles=3`): `3` tiles, `33.3%` per-tile coverage, `0` cross-tile straddling faces, `49.9%` TD spread, `0.3 deg` mean / `46.6 deg` max angle error, `0` inter-island overlaps (`36` bbox candidates cleared); `uv.select_overlap()` selected `221` intra-island faces (`intra_hits=53, inter_hits=0`)
   - [x] Multi-object batch (`PROP_Meccanico` + `PROP_CassaSciFi` + `PROP_CassaSciFi_LinkedDup`): `Info: Batch finished (3 objects, 2 meshes) — 2 completed, 0 failed.`, linked datablock shared cleanly, `PROP_CassaSciFi` `25.0%` per-tile coverage, `0` overlaps (`uv_sel_ov=0`)
-- [x] Disable/re-enable lifecycle (`addon_disable` -> panel & `Scene.intelligent_uv_settings` removed -> `addon_enable` -> `DRAW_WIN_SWAP` -> `intelligent_uv.check` `{'FINISHED'}`)
+- [x] Disable/re-enable lifecycle (`addon_disable`, panel & `Scene.intelligent_uv_settings` removed, `addon_enable`, `DRAW_WIN_SWAP`, `intelligent_uv.check` `{'FINISHED'}`)
 
 ### Verbatim Console Excerpts
 ```text
@@ -68,8 +68,15 @@ LIFECYCLE_OK | off_ok=True on_ok=True check={'FINISHED'}
 ```
 
 ## Discrepancies / Findings
-1. **Intra-island self-overlaps in `uv.select_overlap()`**: `DistortionAnalyzer.find_real_overlaps_detailed` reported `0` inter-island overlaps on every tested mesh (confirmed `inter_hits=0` geometrically). However, Blender's `uv.select_overlap()` selected intra-island self-overlapping/folded faces on curved/concave islands after `uv.unwrap` + `minimize_stretch`: `26` faces on `bolt_action_rifle_7_62` (`intra_hits=20`), `15` grazing faces on `bolt_action_rifle_7_62_scope` (`intra_hits=0`), `13` on `bolt_action_rifle_7_62_bolt_b` (`intra_hits=6`), `8`–`17` on `PROP_Meccanico`, and `221` on `PROP_CapsulaCurva` (`intra_hits=53`, `inter_hits=0`).
-2. **Batch global texel density tile spillover (`use_udim=False`)**: When `process_selected=True` and `normalize_texel_density=True`, `uv.pack_islands(scale=False)` preserves global texel density across objects, so larger meshes (`bolt_action_rifle_7_62`, `scope`, `wrap`, `bolt_a`, `bolt_b`, and `PROP_Meccanico` batched with `PROP_CassaSciFi`) overflow `[0, 1]^2` across 3–4 tiles (`Coverage scaling skipped: a global texel density target is in use`).
+1. **Intra-island self-overlaps in `uv.select_overlap()`**: `DistortionAnalyzer.find_real_overlaps_detailed` reported `0` inter-island overlaps on every tested mesh (confirmed `inter_hits=0` geometrically). However, Blender's `uv.select_overlap()` selected intra-island self-overlapping/folded faces on curved/concave islands after `uv.unwrap` + `minimize_stretch`: `26` faces on `bolt_action_rifle_7_62` (`intra_hits=20`), `15` grazing faces on `bolt_action_rifle_7_62_scope` (`intra_hits=0`), `13` on `bolt_action_rifle_7_62_bolt_b` (`intra_hits=6`), `8` to `17` on `PROP_Meccanico`, and `221` on `PROP_CapsulaCurva` (`intra_hits=53`, `inter_hits=0`).
+2. **Batch global texel density tile spillover (`use_udim=False`)**: When `process_selected=True` and `normalize_texel_density=True`, `uv.pack_islands(scale=False)` preserves global texel density across objects, so larger meshes (`bolt_action_rifle_7_62`, `scope`, `wrap`, `bolt_a`, `bolt_b`, and `PROP_Meccanico` batched with `PROP_CassaSciFi`) overflow `[0, 1]^2` across 3 to 4 tiles (`Coverage scaling skipped: a global texel density target is in use`).
+
+## 4. Targeted GUI Recheck After UDIM `use_uv_select_sync` Fix (`g1_52_recheck`)
+- [x] `PROP_CapsulaCurva` (`use_udim=True, udim_max_tiles=3`): `RECHECK_CAPSULA_OK | tiles=3 fill=33.3% straddle=0 inter_ov=0 sync_preserved=True->True`
+- [x] `FortyCubes` single-material 40-cube mesh (`use_udim=True, udim_max_tiles=3`): `RECHECK_40CUBES_OK | faces=240 islands=40 tiles=3 fill=90.0% straddle=0 inter_ov=0 uv_sel_ov=0 sync_preserved=True->True`
+- [x] `PROP_Meccanico` (`use_udim=False`): `RECHECK_MECCANICO_OK | faces=4500 fill=32.2% td_spread=0.1% inter_ov=0 sync_preserved=True->True`
+- [x] `bolt_action_rifle_7_62` (7/7 meshes, `process_selected=True`): `RECHECK_RIFLE_OK | 7/7 meshes inter_ov=0 sync_preserved=True->True`
+- [x] `VERDICT: GUI RECHECK PASS - 2026-12-05 - Blender 5.2.0 LTS` (`gate_stderr.txt` = `0` bytes)
 
 ## Verdict
-GATE PASS (0 inter-island overlaps across all tested meshes, 0 flipped faces; intra-island concave-strip self-folds recorded above)
+GATE PASS (0 inter-island overlaps across all tested meshes, 0 flipped faces, 0 UDIM straddling faces, `use_uv_select_sync` preserved; intra-island concave-strip self-folds recorded above)

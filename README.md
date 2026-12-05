@@ -212,8 +212,8 @@ defaults do not fit.
 
 ## Verification & Status
 
-- Full headless suite (1.0.0): **257/257 passing checks across 51 suites** on
-  Blender 5.2.0 LTS (`TOTALE_SUITE passati=257 falliti=0 totale=257 suite=51`),
+- Full headless suite (1.0.0): **260/260 passing checks across 51 suites** on
+  Blender 5.2.0 LTS (`TOTALE_SUITE passati=260 falliti=0 totale=260 suite=51`),
   including smoke **14/14**, pipeline **13/13**, and version consistency **4/4**.
 - UI probe (1.0.0): **91 unique static labels measured with `blf.dimensions`
   (flagged=0)** in Italian and English (`UI_SUMMARY labels=91 flagged=0
@@ -252,8 +252,8 @@ Blender). Run it from the repository root with:
 powershell -NoProfile -ExecutionPolicy Bypass -File .opencode\scripts\run_tests.ps1
 ```
 
-Current state: **257 passing checks across 51 suites** (full regression of
-2026-12-05 on Blender 5.2.0 LTS, `TOTALE_SUITE passati=257 falliti=0 totale=257 suite=51`; smoke
+Current state: **260 passing checks across 51 suites** (full regression of
+2026-12-05 on Blender 5.2.0 LTS, `TOTALE_SUITE passati=260 falliti=0 totale=260 suite=51`; smoke
 14/14, pipeline 13/13, version guard 4/4). The suite covers registration,
 properties, the seam pipeline, UV layout, `api.py`, UDIM packing, UV layer
 ownership, validation and the diagnostic operators; RizomUV integration
