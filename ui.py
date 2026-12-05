@@ -421,8 +421,35 @@ class VIEW3D_PT_IntelligentUV(bpy.types.Panel):
         if not settings.auto_island_margin:
             col.prop(settings, "island_margin", text="Margin")
         col.prop(settings, "target_coverage", text="Coverage")
-        col.prop(settings, "backup_uv_layer")
+        col.prop(settings, "uv_layer_choice", text="Target UV")
+        col.prop(settings, "uv_layer_mode", text="Mode")
         col.prop(settings, "uv_layer_name", text="UV Layer")
+        col.prop(settings, "backup_uv_layer")
+        ctx = getattr(bpy, "context", None)
+        active_obj = getattr(ctx, "active_object", None) if ctx is not None else None
+        try:
+            is_mesh = active_obj is not None and getattr(active_obj, "type", None) == 'MESH'
+            active_mesh = getattr(active_obj, "data", None) if is_mesh else None
+        except ReferenceError:
+            active_mesh = None
+        if active_mesh is not None:
+            from .uv_executor import MinimalUVExecutor
+            resolved_name, will_create = MinimalUVExecutor.resolve_target_uv_layer(
+                active_mesh, settings
+            )
+            if will_create:
+                target_label = f"Target: create '{resolved_name}'"
+            else:
+                bkp_note = "backup" if settings.backup_uv_layer else "no backup"
+                target_label = f"Target: overwrite '{resolved_name}' ({bkp_note})"
+        else:
+            base_name = (settings.uv_layer_name or "SmartUV").strip() or "SmartUV"
+            if settings.uv_layer_mode == 'CREATE_NEW':
+                target_label = f"Target: create '{base_name}'"
+            else:
+                bkp_note = "backup" if settings.backup_uv_layer else "no backup"
+                target_label = f"Target: '{base_name}' ({bkp_note})"
+        col.label(text=target_label, icon='GROUP_UVS')
         col.prop(settings, "report_distortion")
         col.prop(settings, "check_overlaps")
 

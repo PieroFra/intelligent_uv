@@ -3,6 +3,18 @@
 Release verification records, newest first. Every number below is read from a
 real log, hash file or verdict line, and each one names its source.
 
+## 1.0.0 - 2026-12-05
+
+| Item | Value | Source |
+|---|---|---|
+| ZIP (GitHub edition) | `dist/intelligent_uv-1.0.0.zip` (243473 bytes), 49 files (45 `.py`, 4 docs), folder `intelligent_uv/` | `dist/intelligent_uv-1.0.0.files.txt` |
+| SHA-256 | `db7d941a44056d4a7e35af6cfdd7a2c99e2e7f5afed52e302f94b38b2d9bc430` | `dist/intelligent_uv-1.0.0.sha256` |
+| ZIP (Native, Blender Extensions edition) | `dist/intelligent_uv-1.0.0-nativo-extension.zip` (209120 bytes), 0 `rizomuv` entries | `dist/intelligent_uv-1.0.0-nativo-extension.zip` |
+| SHA-256 (native) | `04012ba61248e5a1af95ac1daacc564874aa53729917ee562b40fd446108a4b3` | `dist/intelligent_uv-1.0.0-nativo-extension.sha256` |
+| UI Probe (`.opencode\scripts\run_ui_probe.ps1`) | `UI_SUMMARY labels=91 flagged=0 region_width=561 min_safe_width=422` (`it_IT` and `en_US`) | `%TEMP%\opencode\iuv_gui\ui_report.txt` |
+| G3 Native Install Gate (`.opencode\scripts\gate_g3_native_install.ps1`) | `G3_NATIVE OK \| estensione abilitata, pannello e operatore run registrati, run() OK (SmartUV created), moduli esclusi assenti` | `gate_g3_native_install.ps1` |
+| G1 Real Blender 5.2 GUI Gate | `bolt_action_rifle_7_62` (7/7 meshes, 19,985 faces, `check`, `diagnose`, `preview`/`discard_preview`, `run` with `0` inter-island overlaps), `showcase_pro.blend` (`PROP_Meccanico`, `PROP_CapsulaCurva` 3-tile UDIM `straddle=0`, multi-object + linked-dup batch `3 objects, 2 meshes`), `addon_disable`->`addon_enable` lifecycle `FINISHED`; intra-island `uv.select_overlap()` folds recorded in `docs/GATE_G1_CHECKLIST.md` | `docs/GATE_G1_CHECKLIST.md`, `%TEMP%\opencode\intelligent_uv_gui\` |
+
 ## 0.40.0 - 2026-12-01
 
 | Item | Value | Source |

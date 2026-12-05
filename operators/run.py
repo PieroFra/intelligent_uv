@@ -4,8 +4,7 @@
 
 import bpy
 
-from ..seam_marking import SeamMarker
-from ..uv_executor import MinimalUVExecutor
+from .. import api
 from ..validation import ContextGuard
 
 from .base import IntelligentUVBaseOperator
@@ -136,39 +135,9 @@ class IntelligentUV_OT_Run(
         dict in the dry-run branch, which the caller read as "keep going" and
         happily wrote UVs anyway.
         """
-        obj = state["obj"]
-        settings = state["settings"]
-        seam_plan = state["seam_plan"]
-        margin = state["margin_result"]
-
-        if bool(getattr(settings, "dry_run", False)):
-            self._report(
-                "INFO",
-                f"Dry run — {obj.name}: "
-                f"curvature {seam_plan.effective_curvature_threshold:.1f} degrees, "
-                f"{len(seam_plan.seam_edges)} seams, {seam_plan.region_count} islands, "
-                f"margin {margin.margin_px}px @ {margin.texture_resolution}. "
-                "Nothing was written."
-            )
+        del context
+        if not api.prepare_write(state, report=self._report):
             return False
-
-        if bool(getattr(settings, "backup_uv_layer", True)):
-            backed_up, backup_msg = MinimalUVExecutor.backup_uv_layer(
-                obj.data,
-                str(getattr(settings, "uv_layer_name", "SmartUV") or "SmartUV"),
-            )
-            # A failed backup is not fatal, but it must be visible: it means
-            # the active layer may be wrong for everything that follows.
-            self._report("INFO" if backed_up else "WARNING", backup_msg)
-
-        success, message = SeamMarker.mark_real_seams(obj.data, seam_plan.is_seam)
-        self._report("INFO" if success else "WARNING", message)
-
-        if bool(getattr(settings, "mark_bevel_debug", False)):
-            bevel_ok, bevel_msg = SeamMarker.mark_bevel_debug(
-                obj.data, seam_plan.is_seam
-            )
-            self._report("INFO" if bevel_ok else "WARNING", bevel_msg)
 
         self._update_progress(55)
         return True

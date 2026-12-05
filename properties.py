@@ -8,6 +8,66 @@ User-facing settings for the add-on.
 import bpy
 
 
+_UV_LAYER_ENUM_CACHE = []
+
+
+def _uv_layer_items(self, context):
+    """Dynamic items for target UV layer selection; always includes '__NEW__'."""
+    del self
+    global _UV_LAYER_ENUM_CACHE
+    items = []
+    ctx = context if context is not None else getattr(bpy, "context", None)
+    obj = getattr(ctx, "active_object", None) if ctx is not None else None
+    try:
+        is_mesh = obj is not None and getattr(obj, "type", None) == 'MESH'
+        mesh = getattr(obj, "data", None) if is_mesh else None
+        uv_layers = getattr(mesh, "uv_layers", None) if mesh is not None else None
+    except ReferenceError:
+        uv_layers = None
+
+    if uv_layers is not None:
+        for uv in uv_layers:
+            name = str(getattr(uv, "name", "") or "")
+            if not name:
+                continue
+            if name.endswith("_backup") or name.endswith("_preview_backup"):
+                continue
+            items.append((name, name, f"Target existing UV layer '{name}'"))
+
+    items.append(('__NEW__', "+ Create New...", "Create a new UV layer"))
+    _UV_LAYER_ENUM_CACHE = items
+    return items
+
+
+def _get_uv_layer_choice(self):
+    items = _uv_layer_items(self, getattr(bpy, "context", None))
+    if str(getattr(self, "uv_layer_mode", "IN_PLACE") or "IN_PLACE") == 'CREATE_NEW':
+        return len(items) - 1
+    current = str(getattr(self, "uv_layer_name", "SmartUV") or "SmartUV")
+    for idx, (ident, _label, _desc) in enumerate(items):
+        if ident == current:
+            return idx
+    return len(items) - 1
+
+
+def _set_uv_layer_choice(self, value):
+    items = _uv_layer_items(self, getattr(bpy, "context", None))
+    if not items:
+        return
+    try:
+        idx = int(value)
+    except (TypeError, ValueError):
+        idx = len(items) - 1
+    if not (0 <= idx < len(items)):
+        idx = len(items) - 1
+    ident = items[idx][0]
+    if ident == '__NEW__':
+        self.uv_layer_mode = 'CREATE_NEW'
+    else:
+        self.uv_layer_name = ident
+        self.uv_layer_mode = 'IN_PLACE'
+
+
 # =============================================================================
 # 1. PROPERTY GROUP — User Settings
 # =============================================================================
@@ -191,8 +251,37 @@ class IntelligentUVProperties(bpy.types.PropertyGroup):
 
     uv_layer_name: bpy.props.StringProperty(
         name="UV Layer Name",
-        description="Name of the target UV layer created by the tool.",
+        description="Name of the target UV layer created or overwritten by the tool.",
         default="SmartUV",
+    )
+
+    uv_layer_mode: bpy.props.EnumProperty(
+        name="UV Layer Mode",
+        description=(
+            "Whether to write into the chosen UV layer in place or create a "
+            "new unique UV layer."
+        ),
+        items=[
+            (
+                'IN_PLACE',
+                "Overwrite Existing",
+                "Write into the chosen UV layer (creating it only if missing)",
+            ),
+            (
+                'CREATE_NEW',
+                "Create New",
+                "Create a new unique UV layer and leave existing layers untouched",
+            ),
+        ],
+        default='IN_PLACE',
+    )
+
+    uv_layer_choice: bpy.props.EnumProperty(
+        name="Target UV Layer",
+        description="Choose an existing UV layer on the active mesh or create a new one.",
+        items=_uv_layer_items,
+        get=_get_uv_layer_choice,
+        set=_set_uv_layer_choice,
     )
 
     # Texture resolution selector (shared by native engine and RizomUV)

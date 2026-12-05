@@ -1,8 +1,8 @@
 schema_version = "1.0.0"
 
 id = "intelligent_uv"
-version = "0.40.1"
-changelog = "Blender Extensions review fixes: removed Discord link from add-on UI, added support URL to manifest, and simplified register()/unregister() to register and unregister classes and Scene properties directly without iterating over scenes."
+version = "1.0.0"
+changelog = "v1.0.0: single programmatic entry point (api.py), real fill-driven target_coverage, single-material balanced UDIM with per-tile packing, UV layer ownership controls and rollback, mesh-datablock batch deduplication, self-consistent distortion/overlap reporting, mirrored island stacking, and duplicate-copy load warning."
 name = "Intelligent UV Mapping"
 tagline = "Shape-clustering and curvature UV unwrapping with UDIM support"
 maintainer = "Pierfrancesco Diodato"

@@ -463,6 +463,8 @@ def _corner_candidates(source_points, target_points, source_descriptors,
 
                 t_angle, t_prev, t_next = target_descriptors[k]
                 s_angle, s_prev, s_next = source_descriptors[src_k]
+                if direction == -1:
+                    s_prev, s_next = s_next, s_prev
                 shape_cost = max(
                     shape_cost,
                     abs(t_angle - s_angle),
@@ -540,45 +542,63 @@ def _island_corner_assignment(source_vertices, target_vertices, candidates,
     if not candidates:
         return None
 
+    total_faces = len(candidates)
     best = None
+
     for seed in candidates[0]:
         seed_place = seed[1]
-        vertex_map = {}
-        mappings = []
-        usable = True
+        seed_map = {}
+        seed_valid = True
+        for corner, src_corner in enumerate(seed[2]):
+            src_vertex = source_vertices[0][src_corner]
+            target_vertex = target_vertices[0][corner]
+            if seed_map.get(src_vertex, target_vertex) != target_vertex:
+                seed_valid = False
+                break
+            seed_map[src_vertex] = target_vertex
+        if not seed_valid or len(set(seed_map.values())) != len(seed_map):
+            continue
 
-        for position, options in enumerate(candidates):
-            chosen = None
-            readings = [seed] if position == 0 else options
-            for _shape, _place, mapping in readings:
-                trial = dict(vertex_map)
+        used_steps = [0]
+        max_steps = 256
+        seed_best = None
+
+        def _search(pos, vmap, acc_mappings):
+            nonlocal seed_best
+            if pos >= total_faces:
+                score = _distance_disagreement(vmap.items(), positions, scale)
+                key = (round(score, 6), round(seed_place, 6))
+                if seed_best is None or key < seed_best[0]:
+                    seed_best = (key, list(acc_mappings))
+                return score <= 1e-6
+
+            for _shape, _place, mapping in candidates[pos]:
+                if used_steps[0] >= max_steps:
+                    return False
+                used_steps[0] += 1
+
+                trial = dict(vmap)
                 consistent = True
                 for corner, src_corner in enumerate(mapping):
-                    src_vertex = source_vertices[position][src_corner]
-                    target_vertex = target_vertices[position][corner]
+                    src_vertex = source_vertices[pos][src_corner]
+                    target_vertex = target_vertices[pos][corner]
                     if trial.get(src_vertex, target_vertex) != target_vertex:
                         consistent = False
                         break
                     trial[src_vertex] = target_vertex
                 if not consistent or len(set(trial.values())) != len(trial):
                     continue
-                chosen = (mapping, trial)
-                break
 
-            if chosen is None:
-                usable = False
-                break
+                acc_mappings.append(mapping)
+                found_exact = _search(pos + 1, trial, acc_mappings)
+                acc_mappings.pop()
+                if found_exact:
+                    return True
+            return False
 
-            mappings.append(chosen[0])
-            vertex_map = chosen[1]
-
-        if not usable:
-            continue
-
-        score = _distance_disagreement(vertex_map.items(), positions, scale)
-        key = (round(score, 6), round(seed_place, 6))
-        if best is None or key < best[0]:
-            best = (key, mappings)
+        _search(1, seed_map, [seed[2]])
+        if seed_best is not None and (best is None or seed_best[0] < best[0]):
+            best = seed_best
 
     if best is None:
         return None

@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.0.0 - 2026-12-05
+
+**Added**
+
+- Single programmatic entry point (`api.py`) with `default_settings()` and `run_pipeline(obj, settings=None, context=None, report=None, global_density=None) -> dict`. Both `operators/run.py` (`NativePipelineMixin`) and `tools/benchmark_uv.py` now share this core instead of duplicating pipeline wiring.
+- Single-material UDIM support in `udim.py`: `assign_balanced()` distributes islands across tiles by UV area, and `pack_per_tile()` packs each tile independently into `[0, 1]^2` (with a pure-Python 2D shelf-packer fallback when `bpy.ops.uv.pack_islands` is unavailable headless) and equalizes cross-tile texel density before applying integer tile offsets.
+- Explicit UV layer ownership controls in `properties.py`, `ui.py`, and `presets.py`: `uv_layer_choice` enumerates existing UV layers on the active mesh plus `+ Create New...`, and `uv_layer_mode` (`IN_PLACE` vs `CREATE_NEW`) sets whether to overwrite in place (with backup) or create a unique layer (`SmartUV.001`, etc.). Added `backup_uv_layer`, `uv_layer_name`, and `uv_layer_mode` to `PRESET_KEYS`.
+- Failed-run cleanup: if a run fails after creating a new UV layer in `CREATE_NEW` mode (or for a missing layer name), `cleanup_failed_uv_layer` removes the partial layer and restores the previous `active_index`.
+- Duplicate-copy detection in `__init__.py` (`_find_other_loaded_copy()`): `register()` scans `sys.modules` by package folder and add-on name without touching `bpy.data.scenes` and prints a restart warning naming the conflicting directory.
+
+**Changed**
+
+- `MinimalUVExecutor.apply_target_coverage` (`uv_executor.py`) now measures real polygon UV area fill inside `[0, 1]^2` and iterates uniform scaling (up to 4 refinement passes, clamped strictly inside `[pad, 1 - pad]`) toward `target_coverage`, reporting both actual measured fill and `bbox_scale` instead of claiming bounding-box scaling reached 95% coverage.
+- `BatchQueueMixin` (`operators/batch.py`) deduplicates selected objects by mesh datablock pointer rather than `obj.name`, computes `texel_density.global_target_density` over unique meshes, warns when linked duplicates share a mesh with differing non-uniform `obj.scale`, and reports both object and unique mesh counts (`N objects, M meshes`).
+- `DistortionAnalyzer.analyze` (`distortion.py`) sets `ok = False` and `partial = True` whenever `nonfinite_faces > 0`, while keeping finite sub-metrics readable in `api.py` and `operators/native.py` alongside the non-finite exclusion warning.
+- `DistortionAnalyzer.measure_fill` (`distortion.py`) reports per-tile coverage as the headline `"coverage"` (`coverage_per_tile`) and stores the multi-tile sum in `"coverage_sum"`.
+- `DistortionAnalyzer.find_real_overlaps_detailed` enforces boundary/corner admissibility (`_is_admissible_boundary`, degree-2 interior probes) and verifies positive 2D triangle intersection area (`_islands_share_uv_area`), counting rejected/inadmissible candidates separately in `discarded`.
+- Preview capture/apply/discard (`preview.py`, `operators/preview_ops.py`) stores the resolved target layer and `created_by_preview` flag on the mesh so `Apply` and `Discard` operate on the exact layer created or written by that preview.
+- CI workflow (`.github/workflows/ci.yml`) now runs all 51 headless suites in `tests/` across Blender `4.2.23` and `5.2.3` (`ubuntu-latest` + `windows-latest`), plus `package` and `native-gate`.
+
+**Fixed**
+
+- Mirrored copies of symmetric and asymmetric islands in `stacking.py`: `_corner_candidates` now swaps `s_prev` and `s_next` when `direction == -1`, and `_island_corner_assignment` uses bounded backtracking instead of stopping greedily on the first ambiguous face corner.
+- `udim.assign_by_material` no longer drops materials past `udim_max_tiles` (which previously left excess islands unpacked and overlapping in tile 1001); excess material groups now wrap onto `0 .. max_tiles - 1` so every island is packed cleanly.
+- `api.run_native_pipeline` refreshes `state["island_analysis"]` after packing, UDIM offsetting, and coverage scaling before running `build_final_report`, so overlap detection checks final UV bounding boxes instead of stale pre-pack coordinates, and `island_extraction._uv_area_and_stats` skips non-finite UV loops.
+- `api.run_pipeline(..., dry_run=True)` returns the resolved target UV layer name (`SmartUV.001` in `CREATE_NEW` mode) rather than the unresolved base name.
+- `tests/test_native_uv_baseline.py` switches `pack_islands` from `margin_method='FRACTION'` (which hangs Blender 5.2.0 LTS on a 6-island cube) to `margin_method='SCALED'`.
+
+**Tests**
+
+- `TOTALE_SUITE passati=257 falliti=0 totale=257 suite=51` on Blender 5.2.0 LTS (`smoke_test.py` 14/14, `pipeline_test.py` 13/13, `test_version_consistency.py` 4/4).
+- New regression suites: `tests/test_api_pipeline.py` (5/5), `tests/test_batch_mesh_identity.py` (2/2), `tests/test_duplicate_copy_warning.py` (2/2), `tests/test_overlap_admissibility.py` (4/4), `tests/test_target_coverage_fill.py` (2/2), `tests/test_udim_single_material.py` (3/3), `tests/test_uv_layer_ownership.py` (7/7), plus mirrored asymmetric trapezoid coverage in `tests/test_stacking_geometry.py` (5/5).
+
 ## 0.40.1 - 2026-12-03
 
 **Changed**
@@ -47,9 +80,9 @@
 - UDIM coverage is reported per tile: `measure_fill` exposes `tiles` and
   `coverage_per_tile` and the operator prints "54.0% ... (per tile over 3
   tiles)" instead of summing tiles into "162.0% of the UV square covered".
-- `find_real_overlaps` reports the overlaps it used to miss — islands stacked
+- `find_real_overlaps` reports the overlaps it used to miss (islands stacked
   exactly on top of each other, nested flush on a border, vertex-on-edge
-  shifts — using an interior probe instead of a border vertex.
+  shifts) using an interior probe instead of a border vertex.
 - Interior UV seams inside one island record no longer open its outline: the
   boundary extraction keeps one copy per side, so the even-odd probe stops
   answering at random. That random answer was the source of four "genuine
@@ -284,17 +317,17 @@ Script) on 2026-10-25.
 - The suites run on primitives and synthetic multi-material setups, not on the
   gate asset; G1 stays open (`ROADMAP.md` section 3).
 
-## 0.34.0 — Registration is idempotent; face reads portable; overlap checked per region; author and licence recorded
+## 0.34.0 - Registration is idempotent; face reads portable; overlap checked per region; author and licence recorded
 
 This is the baseline `bl_info` declares. Two limits apply to this entry, and
 both are deliberate:
 
-- There is **no 0.18.0 – 0.33.0 history in this file**; the repository begins
+- There is **no 0.18.0 to 0.33.0 history in this file**; the repository begins
   with a single import commit of 0.34.0. Nothing about that span is written here
   because nothing about it can be read from the tree.
 - Work that `README.md` describes for this version without a test or a log
-  behind it — the island-grouping and post-unwrap timings, the nested-island
-  containment fix, the Otsu crease-threshold fix — is recorded in `ROADMAP.md`
+  behind it (the island-grouping and post-unwrap timings, the nested-island
+  containment fix, the Otsu crease-threshold fix) is recorded in `ROADMAP.md`
   section 2 as **reported, not reproduced**. It is not repeated here as a
   released change until Phase 1 reproduces or refutes it.
 
@@ -347,7 +380,7 @@ both are deliberate:
   fixes in this entry. The `doppio_register` and `re-register` checks are the
   ones that exercise the registration fix.
 - Pipeline suite (headless), same build:
-  **7 checks, 7 passed, 0 failed** — three negative paths (no active object,
+  **7 checks, 7 passed, 0 failed**: three negative paths (no active object,
   non-mesh object, empty mesh) plus the native pipeline on cube, cylinder and
   sphere, with UV-range, density and angle assertions.
 - Scope of the two suites: the smoke suite covers compilation, import,
@@ -362,19 +395,19 @@ both are deliberate:
 
 **Formal gate closure**
 
-- **G2 PASS — 2026-10-23 — RizomUV 2025.0.117 — match 500/500.** Manual round
+- **G2 PASS (2026-10-23, RizomUV 2025.0.117, match 500/500).** Manual round
   trip on Suzanne (Blender GUI + RizomUV): Export & Open, unfold and pack in
-  RizomUV, save, Import UV from FBX — layer `SmartUV`, 500/500 faces matched,
+  RizomUV, save, Import UV from FBX: layer `SmartUV`, 500/500 faces matched,
   1968 loops written, 0 unmatched, backup layer `SmartUV_backup` created.
   Class (c) verdict, registered in `ROADMAP.md` §3/§3.1.
-- **G3 PASS — 2026-10-23 — Blender 5.2.0 LTS (fbe6228777e7) — ZIP sha256
+- **G3 PASS (2026-10-23, Blender 5.2.0 LTS fbe6228777e7, ZIP sha256
   df81d098...93a1.** Clean install lifecycle on a fresh configuration: install,
   restart, enable (Intelligent UV panel populated, Check Mesh clean), disable,
-  re-enable, restart, enable, remove — no traceback at any step. Blender 4.2
+  re-enable, restart, enable, remove: no traceback at any step. Blender 4.2
   LTS branch: NOT EXECUTED (4.2 LTS absent on this machine). Class (c) verdict,
   registered in `ROADMAP.md` §3/§3.1.
 
-## 0.17.2 — Nothing ever lands outside the 0-1 tile
+## 0.17.2 - Nothing ever lands outside the 0-1 tile
 
 **Fixed**
 
@@ -384,8 +417,8 @@ both are deliberate:
   (`LayoutScalingMode`) is not reachable through the 2025.0 link API
   (rejected in `Global`, absent from the RootGroup/Tile property tables).
   `import_uvs_from_fbx` now checks the copied UVs against the tile and
-  uniformly rescales and recentres the layout into it — margins respected,
-  island proportions preserved — on every path: live link, Lua script and
+  uniformly rescales and recentres the layout into it (margins respected,
+  island proportions preserved) on every path: live link, Lua script and
   manual FBX import. Verified on a 47k-face production mesh: bounds went
   from U [-0.56, 3.96] to U [0.003, 0.997], zero loops outside.
 - Live link startup: when the RizomUV launch wait timed out, the
@@ -405,7 +438,7 @@ both are deliberate:
   reports the non-manifold edge count and points to Mesh > Clean Up >
   Merge by Distance and Select > All by Trait > Non Manifold.
 
-## 0.17.1 — Correct RizomUV packing at any texture resolution
+## 0.17.1 - Correct RizomUV packing at any texture resolution
 
 **Fixed**
 
@@ -413,7 +446,7 @@ both are deliberate:
   resolution the previous RizomUV session had stored: the `MarginSize`
   passed to `Pack` is a UV-unit value that RizomUV ignores while
   `UsePixelUnit` is on (its factory default), so a 4K target got the
-  margins of a 2K session — or none at all. The bridge now writes
+  margins of a 2K session, or none at all. The bridge now writes
   `MapResolution`, `UsePixelUnit`, `PaddingSizePx`, `MarginSizePx` and
   `Scaling.Mode` directly into the document at
   `Lib.Mesh.RootGroup.Properties.Pack` (verified against RizomUV
@@ -423,14 +456,14 @@ both are deliberate:
   re-averages island scales during the pack, so the texel-density
   normalization computed by the add-on is preserved instead of being
   silently replaced. (Side effect: RizomUV's density-spread metric in the
-  stress test moved from 10.3% to 80.6% — the old number was RizomUV
+  stress test moved from 10.3% to 80.6%; the old number was RizomUV
   overriding our normalization; the new one is comparable to the native
   one and driven by the same degenerate-face outliers.)
 - Lua script engine: the generated script now ends the process cleanly
   (`ZomSet` + corrected `ZomPack` parameters; previously it hung until
   killed at the timeout).
 
-## 0.17.0 — Crash-proof RizomUV live link
+## 0.17.0 - Crash-proof RizomUV live link
 
 **Fixed (freeze)**
 
@@ -440,7 +473,7 @@ both are deliberate:
   call; the modal timeout could only fire *between* commands.
 - The bridge finds the RizomUV PID from the link port and watches it on
   every modal tick: if RizomUV dies or is closed mid-run, the failure is
-  reported and the native unwrap is kept — no freeze, no zombie wait.
+  reported and the native unwrap is kept (no freeze, no zombie wait).
 - A single command that exceeds the timeout now kills the hung RizomUV
   process and degrades to the native result.
 - ESC and the overall timeout hard-kill the link process (a graceful `Quit`
@@ -457,7 +490,7 @@ both are deliberate:
 - Early warning when the target mesh exceeds 1M faces: RizomUV may take a
   long time or run out of memory.
 
-## 0.16.0 — Stability & performance
+## 0.16.0 - Stability & performance
 
 **Fixed (crash / hang / data loss)**
 
@@ -515,5 +548,5 @@ both are deliberate:
   to `sys.path` automatically (exe-dir first, then the standard install
   root), so the live link works without manual Python path setup.
 - Seam planner: the concave ridge bias can no longer push the effective
-  threshold past the mesh's sharpest dihedral angle — a cube (uniform 90°
+  threshold past the mesh's sharpest dihedral angle: a cube (uniform 90°
   edges, 81° fallback threshold, +15° bias) previously got zero seams.

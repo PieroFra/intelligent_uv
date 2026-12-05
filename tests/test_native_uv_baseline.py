@@ -183,7 +183,7 @@ def smart_uv_baseline(obj, source, original_mesh, before, settings, row, paramet
                               "area_weight": 0.0, "correct_aspect": True,
                               "scale_to_bounds": False, "project_margin": 0.0,
                               "pack_rotate": True, "pack_scale": True,
-                              "pack_margin_method": "FRACTION"})
+                              "pack_margin_method": "SCALED"})
     assert obj.data is not source.data, "La copia Smart UV condivide la mesh sorgente"
     assert snapshot(obj) == before, "La copia Smart UV non parte dalla stessa fixture"
     for item in bpy.context.view_layer.objects:
@@ -203,7 +203,7 @@ def smart_uv_baseline(obj, source, original_mesh, before, settings, row, paramet
         with module("utils").uv_editor_override():
             bpy.ops.uv.select_all(action='SELECT')
             assert bpy.ops.uv.pack_islands(
-                rotate=True, scale=True, margin_method='FRACTION',
+                rotate=True, scale=True, margin_method='SCALED',
                 margin=parameters["margin_uv"]) == {'FINISHED'}, "Pack Islands fallito"
     finally:
         if obj.mode != 'OBJECT':
@@ -290,7 +290,7 @@ def unwrap_baseline(obj, source, original_mesh, before, settings, row,
     row["parameters"].update({"method": method, "fill_holes": True,
                               "correct_aspect": True, "use_subsurf_data": False,
                               "unwrap_margin": 0.0, "pack_rotate": True,
-                              "pack_scale": True, "pack_margin_method": "FRACTION",
+                              "pack_scale": True, "pack_margin_method": "SCALED",
                                "timing_scope": "unwrap and pack operator calls separately; total is their sum; excludes mode changes, selection, copying and measurements; measurements timed separately"})
     for item in bpy.context.view_layer.objects:
         item.select_set(False)
@@ -313,7 +313,7 @@ def unwrap_baseline(obj, source, original_mesh, before, settings, row,
                     with module("utils").uv_editor_override():
                         bpy.ops.uv.select_all(action='SELECT')
                         assert bpy.ops.uv.pack_islands(
-                            rotate=True, scale=True, margin_method='FRACTION',
+                            rotate=True, scale=True, margin_method='SCALED',
                             margin=parameters["margin_uv"]) == {'FINISHED'}, "Pack unwrap fallito"
             finally:
                 row[stage + "_seconds"] = time.perf_counter() - started

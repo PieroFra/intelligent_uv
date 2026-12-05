@@ -33,6 +33,9 @@ operators.py          the modal Run operator, seam marking, diagnostics
 ui.py                 sidebar panel
 """
 
+import os
+import sys
+
 import bpy
 
 from .operators import (
@@ -51,7 +54,7 @@ from .ui import IntelligentUV_OT_ShowInfo, VIEW3D_PT_IntelligentUV
 bl_info = {
     "name": "Intelligent UV Mapping",
     "author": "Pierfrancesco Diodato",
-    "version": (0, 40, 1),
+    "version": (1, 0, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > Intelligent UV",
     "description": "Automatic workflow for intelligent UV mapping.",
@@ -72,8 +75,51 @@ CLASSES = (
 )
 
 
+_ADDON_NAME = "Intelligent UV Mapping"
+
+
+def _addon_display_name():
+    info = globals().get("bl_info")
+    if isinstance(info, dict) and info.get("name"):
+        return str(info["name"])
+    return _ADDON_NAME
+
+
+def _find_other_loaded_copy():
+    """Returns directory of another loaded copy of this add-on, or None."""
+    here_file = os.path.realpath(__file__)
+    here_dir = os.path.dirname(here_file)
+    here_pkg = os.path.basename(here_dir)
+    current_mod = sys.modules.get(__name__)
+    addon_name = _addon_display_name()
+
+    for _mod_name, mod in list(sys.modules.items()):
+        if mod is None or mod is current_mod:
+            continue
+        mod_file = getattr(mod, "__file__", None)
+        if not mod_file:
+            continue
+        other_file = os.path.realpath(mod_file)
+        if other_file == here_file or os.path.basename(other_file) != "__init__.py":
+            continue
+        other_dir = os.path.dirname(other_file)
+        other_bl = getattr(mod, "bl_info", None)
+        same_pkg = os.path.basename(other_dir) == here_pkg
+        same_addon = isinstance(other_bl, dict) and other_bl.get("name") == addon_name
+        if same_pkg or same_addon:
+            return other_dir
+    return None
+
+
 def register():
     """Registers all classes and attaches settings to the Scene."""
+    other_dir = _find_other_loaded_copy()
+    if other_dir:
+        print(
+            f"[intelligent_uv] WARNING: Another copy of {_addon_display_name()} is "
+            f"already loaded from '{other_dir}'. Restart Blender after reinstalling "
+            "to avoid mixed versions."
+        )
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.intelligent_uv_settings = bpy.props.PointerProperty(

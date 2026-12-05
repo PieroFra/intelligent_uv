@@ -106,6 +106,34 @@ class MinimalUVExecutor:
         return False
 
     @classmethod
+    def resolve_target_uv_layer(cls, mesh, settings):
+        """
+        Determines the target UV layer name and whether it will be newly created.
+
+        Returns (resolved_name: str, will_create: bool).
+        """
+        mode = str(getattr(settings, "uv_layer_mode", "IN_PLACE") or "IN_PLACE")
+        base = str(getattr(settings, "uv_layer_name", "SmartUV") or "SmartUV").strip() or "SmartUV"
+        uv_layers = getattr(mesh, "uv_layers", None) if mesh is not None else None
+        if uv_layers is None:
+            return base, True
+
+        if hasattr(uv_layers, "keys"):
+            existing = set(uv_layers.keys())
+        else:
+            existing = {str(getattr(layer, "name", "") or "") for layer in uv_layers}
+
+        if mode == 'CREATE_NEW':
+            if base not in existing:
+                return base, True
+            suffix = 1
+            while f"{base}.{suffix:03d}" in existing:
+                suffix += 1
+            return f"{base}.{suffix:03d}", True
+
+        return base, (base not in existing)
+
+    @classmethod
     def ensure_uv_layer(cls, mesh, name):
         """
         Returns the target UV layer, creating it if needed, and makes it active.
@@ -390,7 +418,7 @@ class MinimalUVExecutor:
         return unsolved, total
 
     @classmethod
-    def execute_unwrap(cls, obj, settings, margin_uv, use_seams=True):
+    def execute_unwrap(cls, obj, settings, margin_uv, use_seams=True, uv_layer_name=None):
         """
         Creates/activates the target UV layer and unwraps the mesh.
 
@@ -400,7 +428,9 @@ class MinimalUVExecutor:
         if not mesh:
             raise RuntimeError("Mesh data is unavailable.")
 
-        uv_name = str(getattr(settings, "uv_layer_name", "SmartUV") or "SmartUV")
+        uv_name = str(
+            uv_layer_name or getattr(settings, "uv_layer_name", "SmartUV") or "SmartUV"
+        )
         if cls.ensure_uv_layer(mesh, uv_name) is None:
             raise RuntimeError(f"Unable to ensure UV layer '{uv_name}'.")
 
@@ -632,34 +662,60 @@ class MinimalUVExecutor:
         except Exception as exc:
             return False, f"Pack Islands failed: {exc}"
 
+    @staticmethod
+    def _measure_uv_fill_from_coords(mesh, flat_uvs):
+        """Shoelace UV area sum over finite polygon loops."""
+        polygons = getattr(mesh, "polygons", ())
+        loop_count = len(getattr(mesh, "loops", ()))
+        if not polygons or loop_count == 0 or not flat_uvs:
+            return 0.0
+
+        total_area = 0.0
+        for poly in polygons:
+            start = int(getattr(poly, "loop_start", 0))
+            total = int(getattr(poly, "loop_total", 0))
+            if total < 3 or start < 0 or start + total > loop_count:
+                continue
+            pts = [
+                (float(flat_uvs[(start + k) * 2]), float(flat_uvs[(start + k) * 2 + 1]))
+                for k in range(total)
+            ]
+            if not all(math.isfinite(u) and math.isfinite(v) for u, v in pts):
+                continue
+            area2 = 0.0
+            for i in range(total):
+                x1, y1 = pts[i]
+                x2, y2 = pts[(i + 1) % total]
+                area2 += x1 * y2 - x2 * y1
+            total_area += abs(area2) * 0.5
+        return total_area
+
     @classmethod
-    def apply_target_coverage(cls, mesh, uv_layer, settings):
+    def apply_target_coverage(cls, mesh, uv_layer, settings, island_analysis=None):
         """
-        Uniformly scales the whole UV layout to the target coverage.
+        Uniformly scales the whole UV layout toward `target_coverage` real fill
+        while keeping the layout inside [0, 1]^2.
 
         Relative island sizes (and therefore texel density) are preserved.
         Returns (success: bool, message: str).
         """
+        del island_analysis
         if not mesh or not uv_layer:
             return False, "Mesh or UV layer unavailable for coverage scaling."
 
         try:
             target_coverage = float(getattr(settings, "target_coverage", 0.95) or 0.95)
         except (AttributeError, TypeError, ValueError):
-            # B: a broken setting should not stop the run, but must be visible.
             print("[IUV_UV_EXECUTOR] Invalid target_coverage setting; using 0.95.")
             target_coverage = 0.95
 
         target_coverage = max(0.2, min(1.0, target_coverage))
 
-        # Keep the active layer in sync with the one being scaled, so a later
-        # operator does not act on a different layer than the one just written.
         try:
             uv_layers = getattr(mesh, "uv_layers", None)
             if uv_layers is not None:
                 cls.set_active_uv_layer(uv_layers, uv_layer)
         except (AttributeError, TypeError):
-            # A: not every build exposes an assignable active layer.
             pass
 
         try:
@@ -667,63 +723,106 @@ class MinimalUVExecutor:
             if loop_count == 0:
                 return False, "The mesh has no loops."
 
-            # Bulk read: one RNA call for the whole layer.
             flat = read_all_uvs(uv_layer, loop_count)
-
-            if flat is not None:
-                us = flat[0::2]
-                vs = flat[1::2]
-                min_u, max_u = float(min(us)), float(max(us))
-                min_v, max_v = float(min(vs)), float(max(vs))
+            using_bulk = flat is not None
+            if using_bulk:
+                coords = [float(v) for v in flat]
             else:
-                min_u = min_v = float("inf")
-                max_u = max_v = -float("inf")
-
+                coords = []
                 for i in range(loop_count):
                     uv = loop_uv(uv_layer, i)
                     if uv is None:
+                        coords.extend((0.0, 0.0))
+                    else:
+                        coords.extend((float(uv[0]), float(uv[1])))
+
+            def _bounds(buf):
+                mn_u = mn_v = float("inf")
+                mx_u = mx_v = -float("inf")
+                for idx in range(0, len(buf), 2):
+                    u, v = buf[idx], buf[idx + 1]
+                    if not (math.isfinite(u) and math.isfinite(v)):
                         continue
+                    if u < mn_u:
+                        mn_u = u
+                    if u > mx_u:
+                        mx_u = u
+                    if v < mn_v:
+                        mn_v = v
+                    if v > mx_v:
+                        mx_v = v
+                return mn_u, mx_u, mn_v, mx_v
 
-                    u, v = uv
-                    min_u = min(min_u, u)
-                    max_u = max(max_u, u)
-                    min_v = min(min_v, v)
-                    max_v = max(max_v, v)
-
+            min_u, max_u, min_v, max_v = _bounds(coords)
             if not (min_u < max_u and min_v < max_v):
                 return False, "Degenerate UV bounds: coverage scaling skipped."
 
-            max_dim = max(max_u - min_u, max_v - min_v)
-            if max_dim <= 1e-8:
+            initial_max_dim = max(max_u - min_u, max_v - min_v)
+            if initial_max_dim <= 1e-8:
                 return False, "Degenerate UV bounds: coverage scaling skipped."
 
-            scale = target_coverage / max_dim
+            bbox_scale = target_coverage / initial_max_dim
+            pad = min(0.005, max(0.001, (1.0 - target_coverage) * 0.25))
+            max_allowed_dim = max(0.2, 1.0 - 2.0 * pad)
+            clamped_to_bounds = False
 
-            # Rescale around the layout centre, then recentre on (0.5, 0.5).
-            center_u = (min_u + max_u) * 0.5
-            center_v = (min_v + max_v) * 0.5
-
-            if flat is not None:
+            cur_fill = cls._measure_uv_fill_from_coords(mesh, coords)
+            if cur_fill <= 1e-12:
+                scale = min(bbox_scale, max_allowed_dim / initial_max_dim)
+                if bbox_scale > scale + 1e-9:
+                    clamped_to_bounds = True
+                center_u = (min_u + max_u) * 0.5
+                center_v = (min_v + max_v) * 0.5
                 for i in range(loop_count):
-                    flat[i * 2] = 0.5 + (float(flat[i * 2]) - center_u) * scale
-                    flat[i * 2 + 1] = 0.5 + (float(flat[i * 2 + 1]) - center_v) * scale
+                    coords[i * 2] = 0.5 + (coords[i * 2] - center_u) * scale
+                    coords[i * 2 + 1] = 0.5 + (coords[i * 2 + 1] - center_v) * scale
+                actual_fill = cls._measure_uv_fill_from_coords(mesh, coords)
+            else:
+                for _ in range(4):
+                    min_u, max_u, min_v, max_v = _bounds(coords)
+                    cur_max_dim = max(max_u - min_u, max_v - min_v)
+                    if cur_max_dim <= 1e-8:
+                        break
+                    desired_scale = math.sqrt(target_coverage / max(cur_fill, 1e-12))
+                    max_scale = max_allowed_dim / cur_max_dim
+                    step_scale = min(desired_scale, max_scale)
+                    if desired_scale > max_scale + 1e-9:
+                        clamped_to_bounds = True
 
+                    center_u = (min_u + max_u) * 0.5
+                    center_v = (min_v + max_v) * 0.5
+                    if abs(step_scale - 1.0) > 1e-6 or abs(center_u - 0.5) > 1e-6 or abs(center_v - 0.5) > 1e-6:
+                        for i in range(loop_count):
+                            if math.isfinite(coords[i * 2]) and math.isfinite(coords[i * 2 + 1]):
+                                coords[i * 2] = 0.5 + (coords[i * 2] - center_u) * step_scale
+                                coords[i * 2 + 1] = 0.5 + (coords[i * 2 + 1] - center_v) * step_scale
+
+                    cur_fill = cls._measure_uv_fill_from_coords(mesh, coords)
+                    if clamped_to_bounds or abs(cur_fill - target_coverage) <= 0.002:
+                        break
+                actual_fill = cur_fill
+
+            if using_bulk:
+                for i in range(len(coords)):
+                    flat[i] = coords[i]
                 if not write_all_uvs(uv_layer, flat):
                     return False, "Coverage scaling failed: bulk UV write refused."
             else:
                 for i in range(loop_count):
-                    uv = loop_uv(uv_layer, i)
-                    if uv is None:
-                        continue
-
-                    u, v = uv
-                    new_u = 0.5 + (u - center_u) * scale
-                    new_v = 0.5 + (v - center_v) * scale
-                    set_loop_uv(uv_layer, i, new_u, new_v)
+                    set_loop_uv(uv_layer, i, coords[i * 2], coords[i * 2 + 1])
 
             if hasattr(mesh, "update"):
                 mesh.update()
 
-            return True, f"UV layout scaled to {target_coverage:.0%} coverage."
+            bound_note = (
+                ", clamped to [0, 1] bounds"
+                if (clamped_to_bounds and actual_fill < target_coverage - 0.02)
+                else ""
+            )
+            return (
+                True,
+                f"UV layout scaled: fill {actual_fill:.1%} "
+                f"(target {target_coverage:.0%}, bbox scale {bbox_scale:.2f}x{bound_note}).",
+            )
         except Exception as exc:
             return False, f"Coverage scaling failed: {exc}"

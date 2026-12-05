@@ -37,6 +37,19 @@ class BatchQueueMixin:
 
         return self._finish_batch(context, aborted=False)
 
+    @staticmethod
+    def _mesh_key(obj):
+        mesh = getattr(obj, "data", None)
+        if mesh is None:
+            return ("no_data", id(obj))
+        as_ptr = getattr(mesh, "as_pointer", None)
+        if callable(as_ptr):
+            try:
+                return ("ptr", int(as_ptr()))
+            except Exception:
+                pass
+        return ("id", id(mesh))
+
     def _build_queue(self, context):
         """Mesh objects to process, or None when there is nothing valid."""
         settings = context.scene.intelligent_uv_settings
@@ -61,17 +74,27 @@ class BatchQueueMixin:
 
         unique = []
         seen = set()
+        groups = {}
         for obj in queue:
-            if obj.name not in seen:
-                seen.add(obj.name)
+            key = self._mesh_key(obj)
+            groups.setdefault(key, []).append(obj)
+            if key not in seen:
+                seen.add(key)
                 unique.append(obj)
 
+        self._object_total = len(queue)
+        self._mesh_total = len(unique)
+        self._linked_groups = groups
         return unique
 
     def _init_batch(self, queue, context=None):
         self._queue = queue
         self._queue_index = 0
         self._queue_total = len(queue)
+        if not getattr(self, "_object_total", 0):
+            self._object_total = self._queue_total
+        if not getattr(self, "_mesh_total", 0):
+            self._mesh_total = self._queue_total
         self._ok_names = []
         self._failed_names = []
         self._failed_reasons = []
@@ -79,13 +102,40 @@ class BatchQueueMixin:
 
         type(self)._busy = True
 
-        if self._queue_total > 1:
+        if self._object_total > 1:
             names = ", ".join(o.name for o in queue[:8])
             more = "" if len(queue) <= 8 else f", +{len(queue) - 8} more"
             self._report(
                 "INFO",
-                f"Batch started for {self._queue_total} objects: {names}{more}."
+                f"Batch started for {self._object_total} objects "
+                f"({self._mesh_total} unique meshes): {names}{more}."
             )
+
+            for group in (getattr(self, "_linked_groups", None) or {}).values():
+                if len(group) < 2:
+                    continue
+                scales = []
+                for item in group:
+                    try:
+                        scales.append(tuple(abs(float(v)) for v in item.scale))
+                    except Exception:
+                        scales.append((1.0, 1.0, 1.0))
+                ref = scales[0]
+                differ = any(
+                    any(abs(a - b) > 1e-4 for a, b in zip(ref, sc))
+                    for sc in scales[1:]
+                )
+                has_non_uniform = any(
+                    (max(sc) - min(sc)) > 1e-4 for sc in scales
+                )
+                if differ and has_non_uniform:
+                    mesh_name = getattr(getattr(group[0], "data", None), "name", group[0].name)
+                    self._report(
+                        "WARNING",
+                        f"Linked duplicates sharing mesh '{mesh_name}' have differing "
+                        "non-uniform object scales; UVs live on the shared mesh datablock "
+                        f"and were unwrapped once using '{group[0].name}'."
+                    )
 
         # One density for the whole batch: without it every object is
         # normalized against its own area and the batch comes out uneven.
@@ -103,7 +153,7 @@ class BatchQueueMixin:
                         "INFO",
                         "Global texel density target: "
                         f"{self._global_density:.4f} UV units^2 per world unit^2 "
-                        f"across {result.get('objects', 0)} objects."
+                        f"across {result.get('meshes', result.get('objects', 0))} unique meshes."
                     )
 
     def _queue_is_finished(self):
@@ -154,11 +204,19 @@ class BatchQueueMixin:
         ok = len(self._ok_names or [])
         failed = len(self._failed_names or [])
         remaining = max(0, self._queue_total - self._queue_index)
+        obj_total = getattr(self, "_object_total", 0) or self._queue_total
+        mesh_total = getattr(self, "_mesh_total", 0) or self._queue_total
 
         if aborted:
-            text = f"Batch aborted — {ok} completed, {failed} failed, {remaining} not started."
+            text = (
+                f"Batch aborted ({obj_total} objects, {mesh_total} meshes) — "
+                f"{ok} completed, {failed} failed, {remaining} not started."
+            )
         else:
-            text = f"Batch finished — {ok} completed, {failed} failed."
+            text = (
+                f"Batch finished ({obj_total} objects, {mesh_total} meshes) — "
+                f"{ok} completed, {failed} failed."
+            )
 
         if failed:
             names = ", ".join(self._failed_names[:10])

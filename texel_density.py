@@ -84,8 +84,17 @@ def global_target_density(objects, coverage=1.0):
 
     max_area = 0.0
     valid = 0
+    seen_meshes = set()
 
     for obj in (objects or []):
+        mesh = getattr(obj, "data", None)
+        if mesh is not None:
+            as_ptr = getattr(mesh, "as_pointer", None)
+            mesh_key = int(as_ptr()) if callable(as_ptr) else id(mesh)
+            if mesh_key in seen_meshes:
+                continue
+            seen_meshes.add(mesh_key)
+
         area = world_area(obj)
         if area <= 1e-12:
             continue
@@ -98,6 +107,7 @@ def global_target_density(objects, coverage=1.0):
             "target_density": 0.0,
             "max_area": 0.0,
             "objects": 0,
+            "meshes": 0,
         }
 
     return {
@@ -105,6 +115,7 @@ def global_target_density(objects, coverage=1.0):
         "target_density": cov / max_area,
         "max_area": max_area,
         "objects": valid,
+        "meshes": len(seen_meshes) if seen_meshes else valid,
     }
 
 
@@ -136,7 +147,7 @@ class TexelDensityNormalizer:
 
     @classmethod
     def normalize(cls, obj, island_analysis, mesh_analysis, settings=None,
-                  target_density=None):
+                  target_density=None, uv_layer_name=None):
         """
         Scales each island so texel density is uniform. Must run in Object Mode.
 
@@ -153,7 +164,11 @@ class TexelDensityNormalizer:
             }
 
         mesh = obj.data
-        uv_name = str(getattr(settings, "uv_layer_name", "SmartUV") or "SmartUV") if settings else "SmartUV"
+        uv_name = str(
+            uv_layer_name
+            or (getattr(settings, "uv_layer_name", "SmartUV") if settings else "SmartUV")
+            or "SmartUV"
+        )
         uv_layer = MinimalUVExecutor.get_uv_layer(mesh, uv_name)
 
         if not uv_layer:

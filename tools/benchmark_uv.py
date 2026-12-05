@@ -21,6 +21,7 @@ import os
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 
 import bpy
 
@@ -57,26 +58,35 @@ def _measure(obj, uv_name):
         obj.data.uv_layers[0] if len(obj.data.uv_layers) else None
     )
     island_res = _mod("island_extraction").IslandExtractor.analyze(
-        obj, uv_name, mesh_analysis
+        obj, settings=SimpleNamespace(uv_layer_name=uv_name)
     )
     dist_res = _mod("distortion").DistortionAnalyzer.analyze(
         obj.data, uv_layer, mesh_analysis
     )
-    overlap_res = _mod("distortion").DistortionAnalyzer.check_overlaps(
+    fill_res = _mod("distortion").DistortionAnalyzer.measure_fill(
         obj.data, uv_layer, island_res
-    ) if hasattr(_mod("distortion").DistortionAnalyzer, "check_overlaps") else None
-
-    total_uv_area = float(getattr(island_res, "total_uv_area", 0.0) or 0.0)
-    overlaps = 0
-    if overlap_res is not None:
-        overlaps = len(getattr(overlap_res, "overlaps", []) or [])
+    ) or {}
+    distortion_cls = _mod("distortion").DistortionAnalyzer
+    if hasattr(distortion_cls, "find_real_overlaps_detailed"):
+        overlap_detail = distortion_cls.find_real_overlaps_detailed(
+            obj.data, uv_layer, island_res
+        )
+        overlaps = len(overlap_detail.get("overlaps", []) or [])
     else:
-        overlaps = getattr(dist_res, "overlapping_pairs", 0)
+        real_overlaps, _checked, _gave_up = distortion_cls.find_real_overlaps(
+            obj.data, uv_layer, island_res
+        )
+        overlaps = len(real_overlaps)
+
+    coverage = fill_res.get(
+        "coverage_per_tile",
+        fill_res.get("coverage", getattr(island_res, "total_uv_area", 0.0)),
+    ) or 0.0
 
     return {
         "faces": len(obj.data.polygons),
         "islands": len(getattr(island_res, "islands", [])),
-        "coverage_pct": round(total_uv_area * 100.0, 2),
+        "coverage_pct": round(float(coverage) * 100.0, 2),
         "td_spread_pct": round(getattr(dist_res, "density_deviation", 0.0) * 100.0, 2),
         "angle_mean_deg": round(getattr(dist_res, "angle_error_mean", 0.0), 2),
         "angle_max_deg": round(getattr(dist_res, "angle_error_max", 0.0), 2),
@@ -85,42 +95,26 @@ def _measure(obj, uv_name):
 
 
 def _run_native(obj):
-    settings = bpy.context.scene.intelligent_uv_settings
-    settings.use_rizomuv = False
-    uv_name = str(getattr(settings, "uv_layer_name", "SmartUV") or "SmartUV")
-
-    class _Runner(_mod("operators.native").NativePipelineMixin):
-        def __init__(self):
-            self.messages = []
-            self.failures = []
-
-        def _report(self, level, msg):
-            self.messages.append((level, msg))
-
-        def _mark_failed(self, name, msg):
-            self.failures.append((name, msg))
-
-    t0 = time.perf_counter()
-    ma = _mod("mesh_analysis").MeshAnalyzer.analyze(obj.data)
-    mata = _mod("material_analysis").MaterialAnalyzer.analyze(obj)
-    margin = _mod("margins").MarginCalculator.calculate(settings)
-    plan = _mod("seam_planning").SeamPlanner.plan(ma, mata, settings)
-    _mod("seam_marking").SeamMarker.mark_real_seams(obj.data, plan.is_seam)
-    runner = _Runner()
-    state = {
-        "obj": obj,
-        "settings": settings,
-        "mesh_analysis": ma,
-        "material_analysis": mata,
-        "seam_plan": plan,
-        "margin_result": margin,
+    api = _mod("api")
+    settings = api.default_settings()
+    res = api.run_pipeline(obj, settings=settings, context=bpy.context)
+    fill = res.get("fill") or {}
+    dist = res.get("distortion") or {}
+    overlaps = res.get("overlaps") or {}
+    timings = res.get("timings_ms") or {}
+    coverage = fill.get("coverage_per_tile", fill.get("coverage", 0.0))
+    return {
+        "faces": int(res.get("faces", len(obj.data.polygons))),
+        "islands": int(res.get("islands", 0)),
+        "coverage_pct": round(float(coverage) * 100.0, 2),
+        "td_spread_pct": round(float(dist.get("density_deviation", 0.0)) * 100.0, 2),
+        "angle_mean_deg": round(float(dist.get("angle_error_mean", 0.0)), 2),
+        "angle_max_deg": round(float(dist.get("angle_error_max", 0.0)), 2),
+        "overlaps": int(overlaps.get("real", 0)),
+        "ok": bool(res.get("ok")),
+        "time_ms": round(float(timings.get("total", 0.0)), 1),
+        "timings_ms": timings,
     }
-    ok = runner._run_native(bpy.context, state, skip_unwrap=False)
-    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-    m = _measure(obj, uv_name)
-    m["ok"] = bool(ok)
-    m["time_ms"] = elapsed_ms
-    return m
 
 
 def _run_smart_uv(obj):
