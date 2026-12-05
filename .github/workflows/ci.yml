@@ -138,9 +138,22 @@ jobs:
           )) {
             $log = "ci-logs/blender-${{ matrix.blender }}-${{ runner.os }}-$suite.log"
             Write-Host "::group::$suite on Blender ${{ matrix.blender }}"
+            $env:PYTHONFAULTHANDLER = "1"
+            $env:PYTHONUNBUFFERED = "1"
+            $crashDirs = @("/tmp", $env:TEMP) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
+            foreach ($cd in $crashDirs) { Remove-Item -Path (Join-Path $cd "*.crash.txt") -Force -ErrorAction SilentlyContinue }
             $lines = & $env:BLENDER_BIN --factory-startup --background --python "tests/$suite.py" 2>&1 |
               ForEach-Object { $_.ToString() }
             $code = $LASTEXITCODE
+            if ($code -ne 0) {
+              foreach ($cd in $crashDirs) {
+                Get-ChildItem -Path $cd -Filter "*.crash.txt" -ErrorAction SilentlyContinue | ForEach-Object {
+                  Write-Host "::warning::Found crash log $($_.FullName)"
+                  Get-Content -Path $_.FullName | ForEach-Object { Write-Host $_ }
+                  Copy-Item -Path $_.FullName -Destination "ci-logs/blender-${{ matrix.blender }}-${{ runner.os }}-$suite-crash.txt" -Force -ErrorAction SilentlyContinue
+                }
+              }
+            }
             $lines | Set-Content -LiteralPath $log -Encoding utf8
             $lines | ForEach-Object { Write-Host $_ }
             Write-Host '::endgroup::'
