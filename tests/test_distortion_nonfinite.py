@@ -150,10 +150,16 @@ def check_nan_uv_face_excluded(mods):
             "nan_uv: attese 2 facce misurate (la terza ha una UV NaN), "
             f"trovate {result.faces_measured}"
         )
-        assert result.ok is True, (
-            "nan_uv: le due facce finite sono state misurate, quindi il "
-            f"risultato deve restare utilizzabile: ok={result.ok!r} "
-            f"warnings={result.warnings!r}"
+        assert result.ok is False, (
+            "nan_uv: con facce non-finite escluse ok deve essere False, "
+            f"trovato ok={result.ok!r}"
+        )
+        assert getattr(result, "partial", False) is True, (
+            "nan_uv: le due facce finite restano misurabili, quindi partial deve essere True"
+        )
+        summary_lower = result.summary().lower()
+        assert "non-finite" in summary_lower and "excluded" in summary_lower, (
+            f"nan_uv: summary() deve nominare l'esclusione delle facce non finite: {result.summary()!r}"
         )
         # Le due facce superstiti hanno la stessa densita': uno spread a 0.0%
         # qui e' una misura vera, non quella inventata dal NaN.
@@ -161,7 +167,7 @@ def check_nan_uv_face_excluded(mods):
             "nan_uv: deviazione NaN"
         )
         return (
-            f"1 faccia con UV NaN scartata e nominata, misurate="
+            f"1 faccia con UV NaN scartata e nominata, ok=False partial=True misurate="
             f"{result.faces_measured}, deviazione={result.density_deviation:.10f}"
         )
     finally:
@@ -294,14 +300,20 @@ def check_udim_measure_fill_per_tile(mods):
         assert fill["tiles"] == 2, (
             f"udim: attese 2 tile occupate, trovate {fill['tiles']!r}"
         )
-        # La somma resta per compatibilita', ma non e' piu' la cifra del report.
-        assert abs(fill["coverage"] - 1.62) < 1.01e-2, (
-            f"udim: 'coverage' deve restare la somma delle tile (1.62), "
-            f"trovato {fill['coverage']!r}"
+        assert "coverage_sum" in fill, (
+            f"udim: manca 'coverage_sum' nel risultato: {sorted(fill)}"
+        )
+        assert abs(fill["coverage_sum"] - 1.62) < 1.01e-2, (
+            f"udim: 'coverage_sum' deve essere la somma delle tile (1.62), "
+            f"trovato {fill['coverage_sum']!r}"
         )
         per_tile = fill["coverage_per_tile"]
         assert abs(per_tile - 0.81) < 1.01e-2, (
             f"udim: 'coverage_per_tile' deve essere 0.81, trovato {per_tile!r}"
+        )
+        assert abs(fill["coverage"] - per_tile) < 1e-9, (
+            f"udim: 'coverage' headline deve coincidere con 'coverage_per_tile' "
+            f"({fill['coverage']!r} vs {per_tile!r})"
         )
         assert per_tile * 100.0 < 100.0, (
             f"udim: la copertura per tile supera il 100%: {per_tile * 100.0:.1f}%"

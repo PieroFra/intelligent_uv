@@ -46,9 +46,19 @@ class DistortionResult:
         # are dropped from every metric: a NaN is not a measurement, and one
         # poison value used to turn the whole report into "spread 0.0%".
         self.nonfinite_faces = 0
+        self.partial = False
 
     def summary(self):
         if not self.ok:
+            if self.partial and self.nonfinite_faces:
+                return (
+                    f"Partial measurement ({self.nonfinite_faces} non-finite "
+                    "face(s) excluded; quality check failed): "
+                    f"Texel density spread {self.density_deviation * 100.0:.1f}% "
+                    f"(min {self.density_min:.2f}x, max {self.density_max:.2f}x), "
+                    f"angle error {self.angle_error_mean:.1f} deg mean / "
+                    f"{self.angle_error_max:.1f} deg max."
+                )
             # A failed measurement used to print its zero-initialised fields as
             # "spread 0.0%, min 0.00x", which reads as a perfect layout. Say
             # what went wrong instead of quoting numbers nobody measured.
@@ -325,7 +335,12 @@ class DistortionAnalyzer:
                 "layout being bad."
             )
 
-        result.ok = True
+        if nonfinite_faces > 0:
+            result.ok = False
+            result.partial = result.faces_measured > 0
+        else:
+            result.ok = True
+            result.partial = False
         return result
 
 
@@ -418,11 +433,13 @@ class DistortionAnalyzer:
         span_v = max(0.0, max_v - min_v)
         bbox_area = span_u * span_v
         tiles = len(tile_areas)
+        coverage_per_tile = (total_uv_area / tiles) if tiles else 0.0
 
         return {
             "island_area": total_uv_area,
-            "coverage": total_uv_area,          # the unit square has area 1
-            "coverage_per_tile": (total_uv_area / tiles) if tiles else 0.0,
+            "coverage": coverage_per_tile,
+            "coverage_per_tile": coverage_per_tile,
+            "coverage_sum": total_uv_area,
             "tiles": tiles,
             "tile_areas": dict(sorted(tile_areas.items())),
             "efficiency": (
@@ -809,34 +826,54 @@ class DistortionAnalyzer:
     # the outline per vertex, so this bounds the cost on a pathological outline.
     _MAX_INTERIOR_PROBES = 64
 
+    @staticmethod
+    def _boundary_degrees(segments):
+        """Maps quantized boundary vertices to (in_degree, out_degree)."""
+        in_deg = {}
+        out_deg = {}
+        for start, end in segments:
+            ks = (round(start[0], 8), round(start[1], 8))
+            ke = (round(end[0], 8), round(end[1], 8))
+            out_deg[ks] = out_deg.get(ks, 0) + 1
+            in_deg[ke] = in_deg.get(ke, 0) + 1
+        return in_deg, out_deg
+
+    @classmethod
+    def _is_admissible_boundary(cls, segments, uv_area):
+        """True when an island has positive area and a closed boundary (>= 3 segs)."""
+        if uv_area is None or not math.isfinite(uv_area) or uv_area <= 1e-9:
+            return False
+        if not segments or len(segments) < 3:
+            return False
+        in_deg, out_deg = cls._boundary_degrees(segments)
+        for key in set(in_deg.keys()) | set(out_deg.keys()):
+            if in_deg.get(key, 0) != out_deg.get(key, 0):
+                return False
+        return True
+
     @classmethod
     def _interior_point(cls, segments):
         """
         A point STRICTLY inside the outline, or None when none could be built.
 
-        Sampling a vertex is what made a full overlap read as clean: as soon as
-        two islands touch, share a seam or coincide, every vertex of one lies
-        ON the other's border, and `_point_in_boundary` rightly calls a border
-        point "outside". Walking a vertex bisector inwards gives a point whose
-        whole neighbourhood belongs to the island, so a containment hit there
-        proves shared AREA instead of shared edges.
-
-        Both directions of the bisector are tried because at a reflex corner —
-        a concave outline such as a U — the inward side is the negative one.
+        Only admissible degree-2 corners (in_deg == 1, out_deg == 1) are probed
+        so open or self-touching corners never produce parity noise.
         """
         n = len(segments)
         if n < 3:
             return None
 
-        # Bulk extraction walks faces, not the border, so consecutive list
-        # entries are not necessarily neighbours on the outline: the previous
-        # corner is found by its endpoint instead of by list position.
+        in_deg, out_deg = cls._boundary_degrees(segments)
         predecessor = {}
         for start, end in segments:
             predecessor[end] = start
 
         for idx in range(min(n, cls._MAX_INTERIOR_PROBES)):
             cur = segments[idx][0]
+            cur_key = (round(cur[0], 8), round(cur[1], 8))
+            if in_deg.get(cur_key, 0) != 1 or out_deg.get(cur_key, 0) != 1:
+                continue
+
             prev_pt = predecessor.get(cur, segments[idx - 1][0])
             next_pt = segments[idx][1]
 
@@ -878,31 +915,138 @@ class DistortionAnalyzer:
         )
 
     @classmethod
-    def find_real_overlaps(cls, mesh, uv_layer, island_analysis, max_pairs=40000):
+    def _triangles_share_area(cls, tri_a, tri_b, min_area=1e-11):
+        """Sutherland-Hodgman 2D intersection area check between two triangles."""
+        ax0, ay0 = tri_b[0]
+        ax1, ay1 = tri_b[1]
+        ax2, ay2 = tri_b[2]
+        signed = (ax1 - ax0) * (ay2 - ay0) - (ay1 - ay0) * (ax2 - ax0)
+        if abs(signed) <= 1e-12:
+            return False
+        clip_tri = tri_b if signed > 0 else (tri_b[0], tri_b[2], tri_b[1])
+
+        poly = list(tri_a)
+        for i in range(3):
+            if not poly:
+                return False
+            c0 = clip_tri[i]
+            c1 = clip_tri[(i + 1) % 3]
+            dx = c1[0] - c0[0]
+            dy = c1[1] - c0[1]
+
+            def _inside(p):
+                return dx * (p[1] - c0[1]) - dy * (p[0] - c0[0]) >= -1e-12
+
+            def _intersect(p1, p2):
+                x1, y1 = p1
+                x2, y2 = p2
+                den = (x1 - x2) * dy - (y1 - y2) * dx
+                if abs(den) <= 1e-15:
+                    return p2
+                t = ((x1 - c0[0]) * dy - (y1 - c0[1]) * dx) / den
+                return (x1 + t * (x2 - x1), y1 + t * (y2 - y1))
+
+            out = []
+            prev = poly[-1]
+            prev_in = _inside(prev)
+            for cur in poly:
+                cur_in = _inside(cur)
+                if cur_in:
+                    if not prev_in:
+                        out.append(_intersect(prev, cur))
+                    out.append(cur)
+                elif prev_in:
+                    out.append(_intersect(prev, cur))
+                prev = cur
+                prev_in = cur_in
+            poly = out
+
+        if len(poly) < 3:
+            return False
+        return cls._polygon_area_2d(poly) > min_area
+
+    @classmethod
+    def _island_tris_in_box(cls, mesh, uv_layer, faces, box, uv_flat, ranges, loop_count):
+        min_u, min_v, max_u, max_v = box
+        tol = 1e-6
+        polygons = getattr(mesh, "polygons", [])
+        tris = []
+        for fidx in faces:
+            if not (0 <= fidx < len(polygons)):
+                continue
+            if uv_flat is not None and ranges is not None:
+                start = ranges[0][fidx]
+                end = min(start + ranges[1][fidx], loop_count)
+                pts = [
+                    (float(uv_flat[i * 2]), float(uv_flat[i * 2 + 1]))
+                    for i in range(start, end)
+                ]
+            else:
+                start, end = polygon_loop_range(polygons[fidx])
+                pts = []
+                for i in range(start, min(end, loop_count)):
+                    uv = loop_uv(uv_layer, i)
+                    if uv is not None:
+                        pts.append(uv)
+            if len(pts) < 3:
+                continue
+            if not all(math.isfinite(u) and math.isfinite(v) for u, v in pts):
+                continue
+            fu0 = min(u for u, _ in pts)
+            fu1 = max(u for u, _ in pts)
+            fv0 = min(v for _, v in pts)
+            fv1 = max(v for _, v in pts)
+            if fu1 < min_u - tol or fu0 > max_u + tol or fv1 < min_v - tol or fv0 > max_v + tol:
+                continue
+            p0 = pts[0]
+            for k in range(1, len(pts) - 1):
+                tri = (p0, pts[k], pts[k + 1])
+                tu0 = min(tri[0][0], tri[1][0], tri[2][0])
+                tu1 = max(tri[0][0], tri[1][0], tri[2][0])
+                tv0 = min(tri[0][1], tri[1][1], tri[2][1])
+                tv1 = max(tri[0][1], tri[1][1], tri[2][1])
+                if tu1 < min_u - tol or tu0 > max_u + tol or tv1 < min_v - tol or tv0 > max_v + tol:
+                    continue
+                tris.append((tri, (tu0, tv0, tu1, tv1)))
+        return tris
+
+    @classmethod
+    def _islands_share_uv_area(cls, mesh, uv_layer, faces_a, faces_b, overlap_box,
+                               uv_flat=None, ranges=None, loop_count=0):
+        tris_a = cls._island_tris_in_box(
+            mesh, uv_layer, faces_a, overlap_box, uv_flat, ranges, loop_count
+        )
+        if not tris_a:
+            return False
+        tris_b = cls._island_tris_in_box(
+            mesh, uv_layer, faces_b, overlap_box, uv_flat, ranges, loop_count
+        )
+        if not tris_b:
+            return False
+        for tri_a, (au0, av0, au1, av1) in tris_a:
+            for tri_b, (bu0, bv0, bu1, bv1) in tris_b:
+                if au1 <= bu0 or bu1 <= au0 or av1 <= bv0 or bv1 <= av0:
+                    continue
+                if cls._triangles_share_area(tri_a, tri_b):
+                    return True
+        return False
+
+    @classmethod
+    def find_real_overlaps_detailed(cls, mesh, uv_layer, island_analysis, max_pairs=40000):
         """
-        Island pairs whose UV geometry actually crosses.
+        Island pairs whose UV geometry actually overlaps, with probe admissibility
+        filtering and exact 2D area verification.
 
-        The bounding-box check is only a filter: two islands can have
-        intersecting boxes and never touch, which is the normal case for any
-        non-rectangular shell. Reporting those as overlaps buries the real ones
-        — a run reported 433 intersecting boxes, of which most were harmless.
-
-        Boxes are still used first, because they are cheap and reject almost
-        every pair; only the survivors get a segment intersection test, run on
-        the island OUTLINES (interior edges cannot cross another island) with
-        a uniform grid broad phase. A containment check covers the case of one
-        island sitting entirely inside another's outline.
-
-        Returns (overlapping_pairs, checked_pairs, gave_up).
+        Returns {"overlaps": list, "checked": int, "discarded": int, "gave_up": bool}.
         """
         candidates = cls.find_overlaps(island_analysis)
         if not candidates:
-            return [], 0, False
+            return {"overlaps": [], "checked": 0, "discarded": 0, "gave_up": False}
 
         # A pathological layout can produce a huge candidate set; degrade to the
         # box result rather than freezing Blender.
         if len(candidates) > max_pairs:
-            return candidates, 0, True
+            return {"overlaps": candidates, "checked": 0, "discarded": 0, "gave_up": True}
 
         islands = {r["id"]: r for r in (island_analysis.islands or [])}
         loop_count = len(getattr(mesh, "loops", []))
@@ -933,8 +1077,17 @@ class DistortionAnalyzer:
                     )
             return cache[island_id]
 
-        # The grid is cached beside the segments: an island that appears in
-        # twenty candidate pairs is indexed once instead of twenty times.
+        admissible_cache = {}
+
+        def admissible_for(island_id):
+            if island_id not in admissible_cache:
+                record = islands.get(island_id)
+                area = record.get("uv_area", 0.0) if record else 0.0
+                admissible_cache[island_id] = cls._is_admissible_boundary(
+                    segments_for(island_id), area
+                )
+            return admissible_cache[island_id]
+
         index_cache = {}
 
         def index_for(island_id):
@@ -954,71 +1107,87 @@ class DistortionAnalyzer:
             return interior_cache[island_id]
 
         real = []
+        discarded = 0
         for id_a, id_b in candidates:
             rec_a = islands.get(id_a)
             rec_b = islands.get(id_b)
 
+            if not rec_a or not rec_b:
+                discarded += 1
+                continue
+
             seg_a = segments_for(id_a)
             seg_b = segments_for(id_b)
 
-            # Two outlines can only cross inside the rectangle their bounding
-            # boxes share. On a packed layout that strip is a sliver, so most
-            # of A's segments are discarded by four comparisons each — cheaper
-            # than the grid lookups they would otherwise cost.
-            if rec_a is not None and rec_b is not None:
-                overlap_min_u = max(rec_a["bbox_min_u"], rec_b["bbox_min_u"])
-                overlap_max_u = min(rec_a["bbox_max_u"], rec_b["bbox_max_u"])
-                overlap_min_v = max(rec_a["bbox_min_v"], rec_b["bbox_min_v"])
-                overlap_max_v = min(rec_a["bbox_max_v"], rec_b["bbox_max_v"])
+            if not (admissible_for(id_a) and admissible_for(id_b)):
+                discarded += 1
+                continue
 
-                trimmed = [
-                    (p, q) for p, q in seg_a
-                    if not (
-                        (p[0] if p[0] < q[0] else q[0]) > overlap_max_u
-                        or (q[0] if p[0] < q[0] else p[0]) < overlap_min_u
-                        or (p[1] if p[1] < q[1] else q[1]) > overlap_max_v
-                        or (q[1] if p[1] < q[1] else p[1]) < overlap_min_v
-                    )
-                ]
+            overlap_min_u = max(rec_a["bbox_min_u"], rec_b["bbox_min_u"])
+            overlap_max_u = min(rec_a["bbox_max_u"], rec_b["bbox_max_u"])
+            overlap_min_v = max(rec_a["bbox_min_v"], rec_b["bbox_min_v"])
+            overlap_max_v = min(rec_a["bbox_max_v"], rec_b["bbox_max_v"])
+            overlap_box = (overlap_min_u, overlap_min_v, overlap_max_u, overlap_max_v)
 
-                # Only the cross test may use the trimmed list. Containment,
-                # below, asks whether a point of A lies inside B, and a trimmed
-                # A could have lost exactly the point it needs.
-                trimmed_a = trimmed
-            else:
-                trimmed_a = seg_a
+            trimmed_a = [
+                (p, q) for p, q in seg_a
+                if not (
+                    (p[0] if p[0] < q[0] else q[0]) > overlap_max_u
+                    or (q[0] if p[0] < q[0] else p[0]) < overlap_min_u
+                    or (p[1] if p[1] < q[1] else q[1]) > overlap_max_v
+                    or (q[1] if p[1] < q[1] else p[1]) < overlap_min_v
+                )
+            ]
 
+            triggered = False
             if trimmed_a and cls._segment_sets_cross(
                 trimmed_a, seg_b, index_for(id_b)
             ):
-                real.append((id_a, id_b))
-                continue
+                triggered = True
+            else:
+                point_a = interior_for(id_a)
+                point_b = interior_for(id_b)
+                if point_a is None and point_b is None:
+                    discarded += 1
+                    continue
 
-            # No crossing border: one island may still sit on top of the other,
-            # which only the bbox filter brought here. Neither a nested box nor
-            # a vertex answers it: a quad nested flush against the container's
-            # border has no vertex strictly inside, and two islands shifted by
-            # half share a third of their area with every mutual contact on a
-            # border. A point STRICTLY interior to one island that reads as
-            # inside the other's outline proves the overlap, because an open
-            # disc around it belongs to both.
-            if not rec_a or not rec_b or not seg_a or not seg_b:
-                continue
+                if (point_a is not None
+                        and cls._point_within_bbox(point_a, rec_b)
+                        and cls._point_in_boundary(point_a, seg_b)):
+                    triggered = True
+                elif (point_b is not None
+                        and cls._point_within_bbox(point_b, rec_a)
+                        and cls._point_in_boundary(point_b, seg_a)):
+                    triggered = True
 
-            point_a = interior_for(id_a)
-            if (point_a is not None
-                    and cls._point_within_bbox(point_a, rec_b)
-                    and cls._point_in_boundary(point_a, seg_b)):
-                real.append((id_a, id_b))
-                continue
+            if triggered:
+                if cls._islands_share_uv_area(
+                    mesh, uv_layer,
+                    rec_a.get("faces", ()), rec_b.get("faces", ()),
+                    overlap_box, uv_flat=uv_flat, ranges=ranges, loop_count=loop_count,
+                ):
+                    real.append((id_a, id_b))
+                else:
+                    discarded += 1
 
-            point_b = interior_for(id_b)
-            if (point_b is not None
-                    and cls._point_within_bbox(point_b, rec_a)
-                    and cls._point_in_boundary(point_b, seg_a)):
-                real.append((id_a, id_b))
+        return {
+            "overlaps": real,
+            "checked": len(candidates),
+            "discarded": discarded,
+            "gave_up": False,
+        }
 
-        return real, len(candidates), False
+    @classmethod
+    def find_real_overlaps(cls, mesh, uv_layer, island_analysis, max_pairs=40000):
+        """
+        Island pairs whose UV geometry actually crosses or overlaps in area.
+
+        Returns (overlapping_pairs, checked_pairs, gave_up).
+        """
+        detail = cls.find_real_overlaps_detailed(
+            mesh, uv_layer, island_analysis, max_pairs=max_pairs
+        )
+        return detail["overlaps"], detail["checked"], detail["gave_up"]
 
     @staticmethod
     def find_overlaps(island_analysis, tolerance=1e-6):

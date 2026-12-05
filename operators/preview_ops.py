@@ -4,6 +4,7 @@
 import bpy
 
 from .. import preview
+from ..uv_executor import MinimalUVExecutor
 from ..validation import ContextGuard
 
 
@@ -12,8 +13,15 @@ def _settings(context):
     return getattr(scene, "intelligent_uv_settings", None)
 
 
-def _target_layer(settings):
-    return str(getattr(settings, "uv_layer_name", "SmartUV") or "SmartUV")
+def _target_layer(settings, mesh=None):
+    fallback = str(getattr(settings, "uv_layer_name", "SmartUV") or "SmartUV")
+    if mesh is not None:
+        stored_name, _ = preview.get_pending_target(mesh, fallback=None)
+        if stored_name:
+            return stored_name
+        resolved_name, _ = MinimalUVExecutor.resolve_target_uv_layer(mesh, settings)
+        return resolved_name
+    return fallback
 
 
 def _mesh_poll(context):
@@ -62,7 +70,12 @@ class IntelligentUV_OT_Preview(bpy.types.Operator):
             )
             return {'CANCELLED'}
 
-        ok, messages = preview.capture(obj.data, _target_layer(settings))
+        target_name, will_create = MinimalUVExecutor.resolve_target_uv_layer(
+            obj.data, settings
+        )
+        ok, messages = preview.capture(
+            obj.data, target_name, created_by_preview=will_create
+        )
 
         if not ok:
             for message in messages:
@@ -80,8 +93,7 @@ class IntelligentUV_OT_Preview(bpy.types.Operator):
             self.report({'ERROR'}, f"The run failed: {exc}")
             # The mesh may be half written; put it back rather than leaving a
             # preview the user did not get to see.
-            reverted_ok, revert_msgs = preview.revert(
-                obj.data, _target_layer(settings))
+            reverted_ok, revert_msgs = preview.revert(obj.data, target_name)
             if not reverted_ok:
                 for message in revert_msgs:
                     self.report({'WARNING'}, message)
@@ -96,8 +108,7 @@ class IntelligentUV_OT_Preview(bpy.types.Operator):
             return {'FINISHED'}
 
         if status != {'FINISHED'}:
-            reverted_ok, revert_msgs = preview.revert(
-                obj.data, _target_layer(settings))
+            reverted_ok, revert_msgs = preview.revert(obj.data, target_name)
             if not reverted_ok:
                 for message in revert_msgs:
                     self.report({'WARNING'}, message)
@@ -135,7 +146,7 @@ class IntelligentUV_OT_ApplyPreview(bpy.types.Operator):
         obj = ContextGuard.get_context_object(context)
         settings = _settings(context)
 
-        removed = preview.clear_backups(obj.data, _target_layer(settings))
+        removed = preview.clear_backups(obj.data, _target_layer(settings, obj.data))
 
         self.report(
             {'INFO'},
@@ -172,7 +183,7 @@ class IntelligentUV_OT_DiscardPreview(bpy.types.Operator):
                 self.report({'ERROR'}, f"Could not switch to Object Mode: {exc}")
                 return {'CANCELLED'}
 
-        ok, results = preview.restore(obj.data, _target_layer(settings))
+        ok, results = preview.restore(obj.data, _target_layer(settings, obj.data))
 
         for levels, message in preview.restore_messages(ok, results):
             self.report(levels, message)

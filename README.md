@@ -1,7 +1,7 @@
 # Intelligent UV Mapping: Blender Add-on
 
 [![Blender](https://img.shields.io/badge/Blender-4.2%20LTS%20%E2%80%94%205.2%2B-blueviolet)](https://www.blender.org)
-[![Version](https://img.shields.io/badge/version-0.40.1-brightgreen)](https://github.com/PieroFra/intelligent_uv/releases/tag/v0.40.1)
+[![Version](https://img.shields.io/badge/version-1.0.0-brightgreen)](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.0.0)
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-blue)](LICENSE)
 [![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/PieroFra/badge.svg)](https://hub.xerj.org/contributors/PieroFra)
 [![Downloads](https://img.shields.io/github/downloads/PieroFra/intelligent_uv/total?label=downloads)](https://github.com/PieroFra/intelligent_uv/releases)
@@ -9,13 +9,13 @@
 Automated UV unwrapping for Blender: curvature-driven seam planning, island
 merging, texel density normalization, and an optional bridge to RizomUV.
 
-Version 0.40.1 · targets Blender 4.2+ · tested against Blender 5.2 LTS
+Version 1.0.0 · targets Blender 4.2+ · tested against Blender 5.2 LTS
 Author: Pierfrancesco Diodato · License: GPL-3.0-or-later
 
 Two editions are built from the same source. The full edition, which carries
 the optional RizomUV integration, is distributed through GitHub Releases
-(v0.40.1); it is not distributed on Blender Extensions for this version. The
-native edition for Blender Extensions (0.40.1, built by
+(v1.0.0); it is not distributed on Blender Extensions for this version. The
+native edition for Blender Extensions (1.0.0, built by
 `.opencode/scripts/build_extension_native.ps1`)
 physically excludes `rizomuv_bridge.py`, `rizomuv_link.py`,
 `rizomuv_script.py` and `manual_io.py` from the package, strips every
@@ -25,12 +25,16 @@ build unless a forensic scan of every `.py` and `.toml` inside the ZIP finds
 zero occurrences of RizomUV, `subprocess` or external-launcher references. The
 external engine is absent, not merely disabled.
 
-### Changed in 0.40.1
+### Changed in 1.0.0
 
-Removed the Discord link from the License & Credits popup, added a GitHub
-Issues support URL to `blender_manifest.toml`, and simplified the
-`register()`/`unregister()` lifecycle in `__init__.py`. The full history is in
-[CHANGELOG.md](CHANGELOG.md).
+Added a single programmatic entry point (`api.py`) shared by operators and
+headless tools, updated `target_coverage` to drive real UV area fill inside
+the `[0, 1]` square, added area-balanced UDIM packing for single-material
+meshes, added UV layer ownership controls (`uv_layer_choice` and
+`uv_layer_mode` with failed-run cleanup and preview tracking), deduplicated
+batch runs by mesh datablock, fixed mirrored island stacking and duplicate-copy
+load detection, and made distortion and overlap reporting self-consistent. The
+full history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Demo
 
@@ -38,7 +42,7 @@ Issues support URL to `blender_manifest.toml`, and simplified the
 
 https://github.com/user-attachments/assets/c66db9fe-29cb-4989-8cb7-426010e7efd8
 
-[Download the v0.40.1 Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v0.40.1)
+[Download the v1.0.0 Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.0.0)
 
 Credits: 3D Model: Damaged Helmet by theblueturtle_ (CC-BY 4.0)
 
@@ -96,7 +100,7 @@ Credits: 3D Model: Damaged Helmet by theblueturtle_ (CC-BY 4.0)
 
 ## Installation
 
-Install the release ZIP (`intelligent_uv-0.40.1.zip`, attached to the v0.40.1
+Install the release ZIP (`intelligent_uv-1.0.0.zip`, attached to the v1.0.0
 release on the GitHub releases page) through **Edit > Preferences > Add-ons >
 Install from Disk**, or copy the `intelligent_uv` folder into your Blender
 `scripts/addons` directory. The panel appears in the 3D View sidebar (N) under the
@@ -208,38 +212,35 @@ defaults do not fit.
 
 ## Verification & Status
 
-- Smoke suite: **14/14**, 0 failed on Blender 5.2.0 LTS (headless log) over
-  import, registration including a
-  `unregister() + register()` cycle, the panel, the operators, the
-  properties exposed in the UI and unregister.
-- Regression suite on 0.36.1: **passed=146, failed=0, 29 suites**
-  (`.opencode/verdict.txt`, task `iuv-tests-full-1112-d`, run
-  `20261112233741-2c298558`, 2026-11-12). The pipeline suite (13/13 on 0.35.1)
-  was **not re-run** on 0.36.0 (see `VERIFICATION.md`).
-- UI probe: **88 unique static labels measured with `blf.dimensions`
-  (flagged=0)** in Italian and English (deterministic layout probe,
-  `ui_report.txt`: `UI_SUMMARY labels=88 flagged=0 region_width=561`).
+- Full headless suite (1.0.0): **257/257 passing checks across 51 suites** on
+  Blender 5.2.0 LTS (`TOTALE_SUITE passati=257 falliti=0 totale=257 suite=51`),
+  including smoke **14/14**, pipeline **13/13**, and version consistency **4/4**.
+- UI probe (1.0.0): **91 unique static labels measured with `blf.dimensions`
+  (flagged=0)** in Italian and English (`UI_SUMMARY labels=91 flagged=0
+  region_width=561 min_safe_width=422`).
+- **G1 Blender 5.2 GUI gate, 2026-12-05**: clean install lifecycle and real
+  Blender 5.2 GUI runs on `bolt_action_rifle_7_62_1k.gltf` (7/7 meshes, 19,985
+  faces), `PROP_Meccanico`, `PROP_CapsulaCurva` (3-tile UDIM, 0 straddling
+  faces), and a multi-object linked-duplicate batch (`3 objects, 2 meshes`),
+  closing with 0 inter-island overlaps and 0 flipped faces (`docs/GATE_G1_CHECKLIST.md`,
+  `VERIFICATION.md`).
 - **G2 PASS, 2026-10-23**: manual RizomUV round trip on Suzanne with RizomUV
   2025.0.117, 500/500 faces matched, 1968 loops written.
-- **G3 PASS, 2026-11-08**: clean install lifecycle on a fresh Blender 5.2 LTS
-  configuration with the native 0.36.0 ZIP (sha256 `9dd0ccc5...4f33`).
 - **Native-edition gate (G3)**: `gate_g3_native_install.ps1` installs the
   native (Blender Extensions) ZIP on a clean profile and asserts the extension
   enables, the panel and the run operator register, and no `rizomuv_*` module
-  is present. Its verdict is the final line, `G3_NATIVE OK | ...` or
-  `G3_NATIVE FAIL | ...`. Since 0.39.0 the native build itself also refuses to
-  produce a ZIP unless a forensic scan of every `.py` and `.toml` inside it
-  finds zero occurrences of RizomUV, `subprocess`, external-editor or
+  is present (`G3_NATIVE OK` on 1.0.0). Since 0.39.0 the native build itself
+  also refuses to produce a ZIP unless a forensic scan of every `.py` and `.toml`
+  inside it finds zero occurrences of RizomUV, `subprocess`, external-editor or
   external-launcher references.
 - **RizomUV automated bridge, 2026-10-25**: the operator exercised **Auto**,
   **Live Link** and **Lua Script** in a real desktop session on Blender 5.2.0
   LTS with RizomUV 2025.0.117, with the headless `pipeline_link_bridge_contract`
   check passing alongside it.
 
-The suites above run on primitives and synthetic multi-material setups; the
-release gate on the CC0 gate asset (G1, `ROADMAP.md` section 3) and the Blender
-4.2 LTS branch of G3 are still open. Dates, evidence classes and log paths for
-everything listed here are in `ROADMAP.md` sections 3 and 8.
+Dates, evidence classes and log paths for everything listed here are in
+`VERIFICATION.md`, `docs/GATE_G1_CHECKLIST.md`, and `ROADMAP.md` sections 3, 8,
+and 10.
 
 ## Tests
 
@@ -251,12 +252,12 @@ Blender). Run it from the repository root with:
 powershell -NoProfile -ExecutionPolicy Bypass -File .opencode\scripts\run_tests.ps1
 ```
 
-Current state: **232 passing checks across 44 suites** (full regression of
-2026-12-03 on Blender 5.2.0 LTS, `TOTALE_SUITE passati=232 falliti=0 totale=232 suite=44`; smoke
+Current state: **257 passing checks across 51 suites** (full regression of
+2026-12-05 on Blender 5.2.0 LTS, `TOTALE_SUITE passati=257 falliti=0 totale=257 suite=51`; smoke
 14/14, pipeline 13/13, version guard 4/4). The suite covers registration,
-properties, the seam pipeline, UV layout, validation and the diagnostic
-operators; RizomUV integration remains uncovered because it needs the external
-program installed.
+properties, the seam pipeline, UV layout, `api.py`, UDIM packing, UV layer
+ownership, validation and the diagnostic operators; RizomUV integration
+remains uncovered headless because it needs the external program installed.
 
 ---
 
@@ -317,6 +318,7 @@ DistortionAnalyzer          density spread, angular error, overlap check
 
 | File | Responsibility |
 |---|---|
+| `api.py` | Single programmatic entry point shared by operators and headless benchmarks |
 | `utils.py` | Version-tolerant mesh API helpers, shared geometry maths, UV editor context override |
 | `properties.py` | Every user setting, as one `PropertyGroup` |
 | `validation.py` | `ValidationResult`, `ContextGuard` |

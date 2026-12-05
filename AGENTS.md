@@ -22,6 +22,7 @@ build step. Non esiste una `actd_build\` e non va inventata.
 | Area | File | Note |
 |---|---|---|
 | ingresso | `__init__.py` | `bl_info`, `CLASSES`, `register`/`unregister` |
+| API | `api.py` | entry point programmatico singolo (`run_pipeline`) |
 | dati utente | `properties.py` | `PropertyGroup` agganciato a `Scene.intelligent_uv_settings` |
 | UI | `ui.py` | `VIEW3D_PT_IntelligentUV`, tab **Intelligent UV** |
 | operatori | `operators\` | `run`, `native`, `external`, `diagnose`, `batch`, `preview_ops`, `check`, `seams`, `base` |
@@ -30,17 +31,17 @@ build step. Non esiste una `actd_build\` e non va inventata.
 | RizomUV | `rizomuv_bridge`, `rizomuv_link`, `rizomuv_script` | import **lazy**, Windows-only |
 | capability | `capabilities.py` | `EXTERNAL_ENGINE_ENABLED` (bool fisso, `capabilities.py:8`) |
 
-- 18.077 righe e 44 moduli `.py` (34 in radice + 10 in `operators\`), piu' **45 file
-  `.py`** in `tests\`, al conteggio del rilascio 0.40.0 (`wc -l` sul tree, 2026-12-01):
-  lo ZIP completo spedisce 44 moduli e 4 documenti, 48 voci in tutto.
+- 45 moduli `.py` (35 in radice + 10 in `operators\`), piu' **51 file
+  `.py`** in `tests\`, al conteggio del rilascio 1.0.0:
+  lo ZIP completo spedisce 45 moduli e 4 documenti, 49 voci in tutto.
 - **Due edizioni dallo stesso sorgente.** L'edizione completa (GitHub) contiene l'integrazione
-  RizomUV opzionale; l'edizione nativa per Blender Extensions (0.40.0, script
+  RizomUV opzionale; l'edizione nativa per Blender Extensions (1.0.0, script
   `.opencode\scripts\build_extension_native.ps1`) **esclude fisicamente**
   `rizomuv_bridge.py`, `rizomuv_link.py` e `rizomuv_script.py` dallo staging e dallo ZIP e
   impone `EXTERNAL_ENGINE_ENABLED = False` in `capabilities.py` nell'artefatto (verifica
   sia a staging sia a ZIP chiuso: `build_extension_native.ps1:52-66` a staging e `build_extension_native.ps1:68-100` a ZIP chiuso).
 - **Codice, commenti e docstring in inglese**: non tradurre, non mescolare le due lingue nei file.
-- Versione dichiarata: **0.40.0**, Blender minimo **4.2.0**, verificato su 5.2 LTS.
+- Versione dichiarata: **1.0.0**, Blender minimo **4.2.0**, verificato su 5.2 LTS.
 
 ---
 
@@ -100,7 +101,14 @@ Lo smoke test copre import, registrazione, pannello, operatori, proprietà e unr
 - Il doppio `register()` è verificato: il check `doppio_register` dello smoke test richiama
   `register()` una seconda volta e controlla che `Scene.intelligent_uv_settings` sopravviva. Log
   `.opencode\tests\test_out.txt`: 14/14, 0 fallimenti. Restano scoperti pipeline UV e RizomUV.
-- Regressione completa a tag `iuv-tests-full-1112-d` (run `20261112233741-2c298558`):
+- Regressione completa v1.0.0 (2026-12-05, Blender 5.2.0 LTS):
+  **TOTALE_SUITE passati=257 falliti=0 totale=257 suite=51** (`smoke_test.py` 14/14,
+  `pipeline_test.py` 13/13, `test_version_consistency.py` 4/4, piu' le nuove suite
+  `test_api_pipeline.py`, `test_batch_mesh_identity.py`, `test_duplicate_copy_warning.py`,
+  `test_overlap_admissibility.py`, `test_target_coverage_fill.py`,
+  `test_udim_single_material.py`, `test_uv_layer_ownership.py`). Restano scoperti RizomUV
+  (non verificabile headless: serve il programma installato e un caso reale).
+- Regressione precedente a tag `iuv-tests-full-1112-d` (run `20261112233741-2c298558`):
   **passed=146, failed=0, 29 suite**. I test nuovi coprono: auto_params e curvature,
   margini e utils, invarianti VSA, region merge, preset e semantica proprieta RNA,
   layout UV dell'executor, validation, preflight, simmetria, orientamento, recovery,

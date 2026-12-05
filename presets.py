@@ -96,6 +96,10 @@ PRESET_KEYS = (
     "island_margin",
     "target_coverage",
     "normalize_texel_density",
+    # UV layer ownership
+    "uv_layer_name",
+    "uv_layer_mode",
+    "backup_uv_layer",
 )
 
 # ---------------------------------------------------------------------------

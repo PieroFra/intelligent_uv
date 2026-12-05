@@ -4,7 +4,7 @@ name: CI
 #
 # The add-on is a flat Python package: there is no build step. The test job
 # downloads the official Blender builds (LTS 4.2 and 5.2 lines) and runs the
-# 29 headless suites that live in tests/. The package job runs the release
+# 51 headless suites that live in tests/. The package job runs the release
 # script and checks that the ZIP honours the packaging criteria (counts are
 # cross-checked against the PACKAGE report, not pinned). The native-gate job
 # builds the Blender-Extensions-only edition and runs the G3 native install
@@ -111,18 +111,30 @@ jobs:
           $ErrorActionPreference = 'Continue'
           New-Item -ItemType Directory -Force -Path 'ci-logs' | Out-Null
           $failed = New-Object System.Collections.Generic.List[string]
-          # 29 suite headless (2 preesistenti + 27 test_*), elencate in modo
+          # 51 suite headless (2 preesistenti + 49 test_*), elencate in modo
           # esplicito: nessun glob fragile su aggiunte o rimozioni future.
           foreach ($suite in @(
             'smoke_test', 'pipeline_test',
-            'test_auto_params', 'test_curvature_otsu', 'test_default_pipeline_sphere',
-            'test_lua_script', 'test_margins', 'test_native_capabilities',
-            'test_native_isolation', 'test_native_package_import', 'test_native_uv_baseline',
-            'test_operators_diagnose_preview', 'test_orientation', 'test_preflight',
-            'test_presets', 'test_preview', 'test_properties_semantics', 'test_recovery',
-            'test_region_merge', 'test_seam_planner_topology', 'test_seam_topology',
-            'test_sphere_meridian', 'test_stacking', 'test_symmetry', 'test_texture_sets',
-            'test_utils_math', 'test_uv_executor_layout', 'test_validation', 'test_vsa_cluster'
+            'test_api_pipeline', 'test_auto_params', 'test_batch_mesh_identity',
+            'test_curvature_otsu', 'test_default_pipeline_sphere',
+            'test_distortion_nonfinite', 'test_duplicate_copy_warning',
+            'test_lua_script', 'test_manual_io_guards', 'test_margins',
+            'test_native_capabilities', 'test_native_isolation',
+            'test_native_package_import', 'test_native_uv_baseline',
+            'test_operators_diagnose_preview', 'test_ops_plumbing',
+            'test_orientation', 'test_overlap_admissibility',
+            'test_overlap_containment', 'test_preflight', 'test_presets',
+            'test_preview', 'test_properties_semantics', 'test_recovery',
+            'test_region_merge', 'test_register_handles', 'test_relief_cuts',
+            'test_rizomuv_bridge_cleanup', 'test_seam_planner_idempotence',
+            'test_seam_planner_topology', 'test_seam_topology',
+            'test_sphere_meridian', 'test_stacking', 'test_stacking_geometry',
+            'test_straighten', 'test_symmetry', 'test_symmetry_mirror_report',
+            'test_target_coverage_fill', 'test_texel_density',
+            'test_texture_sets', 'test_udim_single_material', 'test_ui_widgets',
+            'test_unsolved_islands_scale', 'test_utils_math',
+            'test_uv_executor_layout', 'test_uv_layer_ownership',
+            'test_validation', 'test_version_consistency', 'test_vsa_cluster'
           )) {
             $log = "ci-logs/blender-${{ matrix.blender }}-${{ runner.os }}-$suite.log"
             Write-Host "::group::$suite on Blender ${{ matrix.blender }}"

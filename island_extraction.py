@@ -5,6 +5,8 @@ Intelligent UV Mapping — ISLAND EXTRACTOR
 Extracts and measures the final UV islands.
 """
 
+import math
+
 from .utils import (
     bulk_loop_attribute,
     bulk_loop_ranges,
@@ -130,7 +132,7 @@ class IslandExtractor:
                         coords.append(uv)
 
             n = len(coords)
-            if n >= 3:
+            if n >= 3 and all(math.isfinite(u) and math.isfinite(v) for u, v in coords):
                 # Shoelace, absolute value for inconsistent winding.
                 area2 = 0.0
                 for i in range(n):
@@ -140,6 +142,8 @@ class IslandExtractor:
                 total_area += abs(area2) * 0.5
 
             for u, v in coords:
+                if not (math.isfinite(u) and math.isfinite(v)):
+                    continue
                 sum_u += u
                 sum_v += v
                 count += 1
@@ -166,7 +170,7 @@ class IslandExtractor:
         }
 
     @classmethod
-    def analyze(cls, obj, settings=None, material_analysis=None, region_ids=None):
+    def analyze(cls, obj, settings=None, material_analysis=None, region_ids=None, uv_layer_name=None):
         result = IslandAnalysisResult()
 
         if not obj or obj.type != 'MESH':
@@ -181,7 +185,11 @@ class IslandExtractor:
             result.errors.append("The mesh has no faces.")
             return result
 
-        uv_name = str(getattr(settings, "uv_layer_name", "SmartUV") or "SmartUV") if settings else "SmartUV"
+        uv_name = str(
+            uv_layer_name
+            or (getattr(settings, "uv_layer_name", "SmartUV") if settings else "SmartUV")
+            or "SmartUV"
+        )
         uv_layer = MinimalUVExecutor.get_uv_layer(mesh, uv_name)
 
         if not uv_layer:

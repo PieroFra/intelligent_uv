@@ -96,6 +96,8 @@ EXPECTED_EXPOSED_PROPERTIES = {
     'udim_max_tiles',
     'use_rizomuv',
     'use_udim',
+    'uv_layer_choice',
+    'uv_layer_mode',
     'uv_layer_name',
     'vsa_area_weighted',
     'vsa_crease_weight',
@@ -121,11 +123,24 @@ def test_properties_semantics():
                    if p.identifier not in _INTRINSIC_RNA_PROPERTIES]
 
         # 1. Ogni proprieta ENUM ha default presente tra gli item e item
-        #    senza duplicati.
+        #    senza duplicati. Per gli enum dinamici (enum_items vuoto a livello
+        #    di classe, es. uv_layer_choice) verifica che la callback restituisca
+        #    almeno un item valido e legga un valore stringa.
+        props_mod = module('properties')
         for prop in exposed:
             if prop.type != 'ENUM':
                 continue
             identifiers = [item.identifier for item in prop.enum_items]
+            if not identifiers:
+                if prop.identifier == 'uv_layer_choice':
+                    dyn_items = props_mod._uv_layer_items(settings, bpy.context)
+                    assert len(dyn_items) >= 1, (
+                        "proprieta '{0}': callback dinamica vuota".format(
+                            prop.identifier))
+                    assert isinstance(getattr(settings, prop.identifier), str), (
+                        "proprieta '{0}': lettura dinamica non stringa".format(
+                            prop.identifier))
+                continue
             assert len(identifiers) == len(set(identifiers)), (
                 "proprieta '{0}': item duplicati negli enum".format(
                     prop.identifier))

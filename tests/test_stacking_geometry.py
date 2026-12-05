@@ -641,7 +641,7 @@ ASYM_CELLS = [
 
 
 def _run_transformed(name, base_quads, cells, forward, backward, second_order=None,
-                     starts=None):
+                     starts=None, alt_symmetries=None):
     """
     Isola originale + copia costruita con `forward`, verita' con `backward`.
 
@@ -691,6 +691,13 @@ def _run_transformed(name, base_quads, cells, forward, backward, second_order=No
         (source_faces, base_of, _no_xform),
         (target_faces, base_of, backward),
         base_quads)
+    for alt_base, alt_backward in (alt_symmetries or ()):
+        alt_drift = _twin_identity_drift(
+            mesh, layer,
+            (source_faces, base_of, _no_xform),
+            (target_faces, alt_base, alt_backward),
+            base_quads)
+        drift = min(drift, alt_drift)
     target_uvs_after = {f: _face_uv(layer, mesh.polygons[f]) for f in target_faces}
 
     moved = 0.0
@@ -727,28 +734,53 @@ def check_rotated_and_mirrored_copies():
             "faccia, scarto {1:.6f}".format(tag, drift))
         details.append("{0} scarto={1:.1e} edge_rotti={2}".format(tag, drift, after[1]))
 
-    # Isola SIMMETRICA (i due rami hanno la stessa forma): la gemella geometrica
-    # non e' unica, quindi l'impilamento puo' essere rifiutato — ma mai strappato.
-    result, before, after, drift, moved = _run_transformed(
+    # Isola SIMMETRICA specchiata: il backtracking + swap s_prev/s_next su
+    # direction == -1 deve trovare una isometria esatta della copia specchiata e
+    # impilarla senza strappi (SHAPE_QUADS ha simmetria bilaterale X<->Y, quindi
+    # sia (-x+10, y) che (y, 10-x) con facce 1<->2 sono gemelle 3D esatte).
+    result, before, after, drift, _moved = _run_transformed(
         "S4_simmetrica_specchiata", SHAPE_QUADS, SHAPE_CELLS,
         lambda p: (-p[0] + 10.0, p[1], p[2]),
-        lambda p: (10.0 - p[0], p[1], p[2]))
-    assert after[1] <= before[1], (
-        "isola simmetrica specchiata: la copia peggiora la continuita' UV, "
-        "{0} -> {1} edge rotti".format(before[1], after[1]))
-    if result.stacked == 0:
-        assert result.rejected >= 1, (
-            "isola simmetrica specchiata: ne' impilata ne' rifiutata "
-            "(stacked={0} rejected={1})".format(result.stacked, result.rejected))
-        assert moved <= UV_TOL, (
-            "isola simmetrica specchiata rifiutata ma toccata: scarto UV {0:.6f}".format(
-                moved))
-        details.append("simmetrica_specchiata rifiutata, bersaglio intatto")
-    else:
-        assert drift <= UV_TOL, (
-            "isola simmetrica specchiata impilata con la gemella sbagliata: "
-            "scarto {0:.6f}".format(drift))
-        details.append("simmetrica_specchiata impilata, scarto={0:.1e}".format(drift))
+        lambda p: (10.0 - p[0], p[1], p[2]),
+        alt_symmetries=[
+            ({0: 0, 1: 1, 2: 2, 3: 0, 4: 2, 5: 1},
+             lambda p: (p[1], 10.0 - p[0], p[2])),
+        ])
+    assert result.stacked >= 1, (
+        "isola simmetrica specchiata: deve impilarsi invece di fallire "
+        "(stacked={0} rejected={1})".format(result.stacked, result.rejected))
+    assert after[1] == 0, (
+        "isola simmetrica specchiata: {0} edge interni rotti (prima {1})".format(
+            after[1], before[1]))
+    assert drift <= UV_TOL, (
+        "isola simmetrica specchiata: scarto UV {0:.6f} > {1}".format(
+            drift, UV_TOL))
+    details.append("simmetrica_specchiata impilata, scarto={0:.1e}".format(drift))
+
+    # Trapezio asimmetrico specchiato: verifica esplicita dello swap s_prev/s_next
+    # quando direction == -1 con lati adiacenti disuguali.
+    trap_quads = [
+        [(0.0, 0.0, 0.0), (1.7, 0.0, 0.0), (1.3, 1.1, 0.0), (0.2, 0.9, 0.0)],
+        [(1.7, 0.0, 0.0), (2.9, 0.2, 0.0), (2.5, 1.4, 0.0), (1.3, 1.1, 0.0)],
+    ]
+    trap_cells = [
+        [(0.0, 0.0), (0.35, 0.0), (0.28, 0.22), (0.04, 0.18)],
+        [(0.35, 0.0), (0.60, 0.04), (0.52, 0.28), (0.28, 0.22)],
+    ]
+    result_t, before_t, after_t, drift_t, _moved_t = _run_transformed(
+        "S4_trapezio_specchiato", trap_quads, trap_cells,
+        lambda p: (-p[0] + 8.0, p[1], p[2]),
+        lambda p: (8.0 - p[0], p[1], p[2]),
+        [1, 0], [2, 1])
+    assert result_t.stacked >= 1, (
+        "trapezio specchiato non impilato (stacked={0}, rejected={1})".format(
+            result_t.stacked, result_t.rejected))
+    assert after_t[1] == 0, (
+        "trapezio specchiato: {0} edge rotti (prima {1})".format(
+            after_t[1], before_t[1]))
+    assert drift_t <= UV_TOL, (
+        "trapezio specchiato: scarto {0:.6f}".format(drift_t))
+    details.append("trapezio_specchiato impilato, scarto={0:.1e}".format(drift_t))
 
     return "; ".join(details)
 

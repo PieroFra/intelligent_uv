@@ -27,6 +27,57 @@ from .utils import loop_uv, set_loop_uv
 
 SEAM_BACKUP = "iuv_seam_backup"
 UV_BACKUP_SUFFIX = "_preview_backup"
+PREVIEW_TARGET_KEY = "iuv_preview_target_layer"
+PREVIEW_CREATED_KEY = "iuv_preview_created"
+_META_CACHE = {}
+
+
+def set_pending_target(mesh, uv_layer_name, created_by_preview):
+    """Stores the resolved preview target UV layer name and creation flag."""
+    if mesh is None:
+        return
+    name = str(uv_layer_name or "")
+    created = bool(created_by_preview)
+    _META_CACHE[id(mesh)] = (name, created)
+    try:
+        mesh[PREVIEW_TARGET_KEY] = name
+        mesh[PREVIEW_CREATED_KEY] = 1 if created else 0
+    except (TypeError, AttributeError):
+        pass
+
+
+def get_pending_target(mesh, fallback=None):
+    """Returns (target_uv_layer_name, created_by_preview_or_None)."""
+    if mesh is None:
+        return fallback, None
+    name = None
+    created = None
+    try:
+        if PREVIEW_TARGET_KEY in mesh:
+            name = str(mesh[PREVIEW_TARGET_KEY] or "") or None
+        if PREVIEW_CREATED_KEY in mesh:
+            created = bool(mesh[PREVIEW_CREATED_KEY])
+    except (TypeError, AttributeError, KeyError):
+        pass
+    if name is None and id(mesh) in _META_CACHE:
+        cached_name, cached_created = _META_CACHE[id(mesh)]
+        name = cached_name or None
+        if created is None:
+            created = cached_created
+    return (name or fallback), created
+
+
+def clear_pending_target(mesh):
+    """Clears stored preview target metadata from `mesh`."""
+    if mesh is None:
+        return
+    _META_CACHE.pop(id(mesh), None)
+    for key in (PREVIEW_TARGET_KEY, PREVIEW_CREATED_KEY):
+        try:
+            if key in mesh:
+                del mesh[key]
+        except (TypeError, AttributeError, KeyError):
+            pass
 
 
 def _edge_count(mesh):
@@ -154,18 +205,23 @@ def save_uv_layer(mesh, name):
     return True, f"Preserved the previous '{name}'."
 
 
-def restore_uv_layer(mesh, name):
+def restore_uv_layer(mesh, name=None):
     """Puts the preserved UV layer back, or removes the one the run created."""
     uv_layers = getattr(mesh, "uv_layers", None)
     if uv_layers is None:
         return False, "This mesh has no UV layers."
 
+    stored_name, stored_created = get_pending_target(mesh, fallback=name)
+    name = stored_name or name
+    if not name:
+        return False, "No target UV layer recorded for preview restore."
+
     backup_name = f"{name}{UV_BACKUP_SUFFIX}"
     backup = uv_layers.get(backup_name)
     target = uv_layers.get(name)
 
-    if backup is None:
-        # Nothing was preserved, so the layer did not exist before the run.
+    if stored_created is True or backup is None:
+        # Nothing was preserved (or preview marked it newly created).
         if target is not None:
             uv_layers.remove(target)
             return True, f"Removed '{name}', which the preview created."
@@ -188,9 +244,11 @@ def restore_uv_layer(mesh, name):
     return True, f"Restored the previous '{name}'."
 
 
-def clear_backups(mesh, name):
-    """Drops both backups. Called when a preview is accepted."""
+def clear_backups(mesh, name=None):
+    """Drops both backups and metadata. Called when a preview is accepted or discarded."""
     removed = []
+    stored_name, _ = get_pending_target(mesh, fallback=name)
+    name = stored_name or name
 
     attributes = getattr(mesh, "attributes", None)
     if attributes is not None:
@@ -204,7 +262,7 @@ def clear_backups(mesh, name):
                 print("[IUV_PREVIEW] Could not remove the seam backup.")
 
     uv_layers = getattr(mesh, "uv_layers", None)
-    if uv_layers is not None:
+    if uv_layers is not None and name:
         backup = uv_layers.get(f"{name}{UV_BACKUP_SUFFIX}")
         if backup is not None:
             try:
@@ -213,6 +271,7 @@ def clear_backups(mesh, name):
             except Exception:
                 print("[IUV_PREVIEW] Could not remove the UV backup.")
 
+    clear_pending_target(mesh)
     return removed
 
 
@@ -222,7 +281,7 @@ def has_pending(mesh):
     return attributes is not None and attributes.get(SEAM_BACKUP) is not None
 
 
-def capture(mesh, uv_layer_name):
+def capture(mesh, uv_layer_name, created_by_preview=None):
     """
     Records everything a run is about to overwrite.
 
@@ -231,6 +290,12 @@ def capture(mesh, uv_layer_name):
     half-protected in a way that looks fine until a discard is attempted.
     """
     messages = []
+
+    uv_layers = getattr(mesh, "uv_layers", None)
+    if created_by_preview is None:
+        created_flag = uv_layers is None or uv_layers.get(uv_layer_name) is None
+    else:
+        created_flag = bool(created_by_preview)
 
     ok, message = save_seams(mesh)
     messages.append(message)
@@ -244,10 +309,11 @@ def capture(mesh, uv_layer_name):
         clear_backups(mesh, uv_layer_name)
         return False, messages
 
+    set_pending_target(mesh, uv_layer_name, created_flag)
     return True, messages
 
 
-def restore(mesh, uv_layer_name):
+def restore(mesh, uv_layer_name=None):
     """
     Undoes a previewed run and reports each part separately.
 
@@ -256,9 +322,11 @@ def restore(mesh, uv_layer_name):
     then: while one restore has failed they are the last copy of what the run
     overwrote, and deleting them turns a bad discard into lost work.
     """
+    stored_name, _ = get_pending_target(mesh, fallback=uv_layer_name)
+    target_name = stored_name or uv_layer_name
     results = []
 
-    ok_uv, message = restore_uv_layer(mesh, uv_layer_name)
+    ok_uv, message = restore_uv_layer(mesh, target_name)
     results.append(("UVs", ok_uv, message))
 
     ok_seams, message = restore_seams(mesh)
@@ -267,7 +335,7 @@ def restore(mesh, uv_layer_name):
     ok = ok_uv and ok_seams
 
     if ok:
-        clear_backups(mesh, uv_layer_name)
+        clear_backups(mesh, target_name)
 
     if hasattr(mesh, "update"):
         try:
