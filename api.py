@@ -11,7 +11,7 @@ import time
 
 import bpy
 
-from . import auto_params, orientation, recovery, stacking, straighten, symmetry, texture_sets, udim, vsa
+from . import auto_params, orientation, preview, recovery, stacking, straighten, symmetry, texture_sets, udim, vsa
 from .curvature import CurvatureEstimator
 from .distortion import DistortionAnalyzer
 from .island_extraction import IslandExtractor
@@ -480,8 +480,13 @@ def prepare_write(state, report=None):
     if will_create:
         _emit(report, "INFO", f"UV target: creating new layer '{target_name}'")
     else:
-        bkp_flag = bool(getattr(settings, "backup_uv_layer", True))
-        bkp_label = "enabled" if bkp_flag else "disabled"
+        preview_active = preview.has_pending(obj.data)
+        bkp_flag = bool(getattr(settings, "backup_uv_layer", True)) and not preview_active
+        bkp_label = (
+            "skipped (preview active)"
+            if preview_active
+            else ("enabled" if bkp_flag else "disabled")
+        )
         _emit(
             report,
             "INFO",

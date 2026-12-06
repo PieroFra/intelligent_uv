@@ -538,6 +538,100 @@ def test_preview_cancelled_run_without_prior_uv_clears_pending():
             pass
 
 
+def test_preview_discard_existing_uv_no_orphan_backup():
+    """Discard on an existing UV layer must not leave '<layer>_backup' behind."""
+    addon = importlib.import_module(PACKAGE)
+    addon.register()
+    obj = None
+    try:
+        obj = _make_sphere()
+        mesh = obj.data
+        uv = mesh.uv_layers.new(name="SmartUV")
+        mesh.uv_layers.active = uv
+        settings = bpy.context.scene.intelligent_uv_settings
+        _reset_settings(settings)
+        settings.backup_uv_layer = True
+        addon.IntelligentUV_OT_Run._busy = False
+
+        uvs_before = [layer.name for layer in mesh.uv_layers]
+        assert bpy.ops.intelligent_uv.preview() == {"FINISHED"}
+        assert bpy.ops.intelligent_uv.discard_preview() == {"FINISHED"}
+        uvs_after = [layer.name for layer in mesh.uv_layers]
+        assert uvs_after == uvs_before, (
+            "discard_preview su layer esistente ha alterato i layer UV: %r vs %r"
+            % (uvs_after, uvs_before))
+        return "discard_preview su layer esistente OK"
+    finally:
+        _remove(obj)
+        try:
+            addon.unregister()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def test_preview_discard_restores_active_uv_layer():
+    """Discard must restore the previously active UV layer (e.g. LightmapUV)."""
+    addon = importlib.import_module(PACKAGE)
+    addon.register()
+    obj = None
+    try:
+        obj = _make_sphere()
+        mesh = obj.data
+        while len(mesh.uv_layers) > 0:
+            mesh.uv_layers.remove(mesh.uv_layers[0])
+        smart = mesh.uv_layers.new(name="SmartUV")
+        lightmap = mesh.uv_layers.new(name="LightmapUV")
+        for i, loop_uv in enumerate(smart.data):
+            loop_uv.uv = (0.12 + (i % 7) * 0.01, 0.34)
+        for i, loop_uv in enumerate(lightmap.data):
+            loop_uv.uv = (0.75, 0.25 + (i % 5) * 0.02)
+        mesh.uv_layers.active = lightmap
+
+        smart_before = [(round(d.uv[0], 6), round(d.uv[1], 6)) for d in smart.data]
+        lightmap_before = [(round(d.uv[0], 6), round(d.uv[1], 6)) for d in lightmap.data]
+        layers_before = [layer.name for layer in mesh.uv_layers]
+
+        settings = bpy.context.scene.intelligent_uv_settings
+        _reset_settings(settings)
+        settings.backup_uv_layer = True
+        addon.IntelligentUV_OT_Run._busy = False
+
+        assert bpy.ops.intelligent_uv.preview() == {"FINISHED"}
+        assert bpy.ops.intelligent_uv.discard_preview() == {"FINISHED"}
+
+        layers_after = [layer.name for layer in mesh.uv_layers]
+        assert layers_after == layers_before, (
+            "discard_preview ha alterato i layer UV: %r vs %r"
+            % (layers_after, layers_before))
+        active_after = mesh.uv_layers.active.name if mesh.uv_layers.active else None
+        assert active_after == "LightmapUV", (
+            "discard_preview non ha ripristinato il layer attivo: %r vs 'LightmapUV'"
+            % (active_after,))
+        smart_after = [
+            (round(d.uv[0], 6), round(d.uv[1], 6))
+            for d in mesh.uv_layers["SmartUV"].data
+        ]
+        lightmap_after = [
+            (round(d.uv[0], 6), round(d.uv[1], 6))
+            for d in mesh.uv_layers["LightmapUV"].data
+        ]
+        assert smart_after == smart_before, "SmartUV data non ripristinato dopo discard"
+        assert lightmap_after == lightmap_before, "LightmapUV data alterato dopo discard"
+        backups = [
+            layer.name for layer in mesh.uv_layers
+            if layer.name.endswith("_backup") or layer.name.endswith("_preview_backup")
+        ]
+        assert not backups, "Backup UV orfani rimasti: %r" % (backups,)
+        assert mesh.attributes.get("iuv_seam_backup") is None, "iuv_seam_backup rimasto"
+        return "discard_preview ripristina active UV layer OK"
+    finally:
+        _remove(obj)
+        try:
+            addon.unregister()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 if __name__ == "__main__":
     passed = 0
     failed = 0
@@ -551,6 +645,8 @@ if __name__ == "__main__":
         test_preview_no_active_object,
         test_preview_dry_run_cancels_without_pending,
         test_preview_cancelled_run_without_prior_uv_clears_pending,
+        test_preview_discard_existing_uv_no_orphan_backup,
+        test_preview_discard_restores_active_uv_layer,
         test_apply_preview_valid_mesh,
         test_apply_preview_no_pending,
         test_apply_preview_no_active_object,

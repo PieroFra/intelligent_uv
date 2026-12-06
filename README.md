@@ -9,8 +9,43 @@
 Automated UV unwrapping for Blender: curvature-driven seam planning, island
 merging, texel density normalization, and an optional bridge to RizomUV.
 
-Version 1.0.0 · targets Blender 4.2+ · tested against Blender 5.2 LTS
+Version 1.0.0 · targets Blender 4.2+ · tested against Blender 5.2 LTS  
 Author: Pierfrancesco Diodato · License: GPL-3.0-or-later
+
+## Quick Install
+
+- **Recommended Blender Version:** **Blender 5.2 LTS** (tested locally) · **Minimum:** **Blender 4.2 LTS** (`blender_manifest.toml`).
+
+1. Download **`intelligent_uv-1.0.0.zip`** (full edition with optional RizomUV bridge) or **`intelligent_uv-1.0.0-nativo-extension.zip`** (Blender-only native edition) from the [v1.0.0 GitHub Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.0.0).
+2. In Blender, open **Edit > Preferences > Add-ons > Install from Disk...** (legacy ZIP) or **Edit > Preferences > Get Extensions > Install from Disk...** (native extension ZIP).
+3. Enable **Intelligent UV Mapping** and open **3D Viewport > Sidebar (`N`) > Intelligent UV**.
+4. **Reinstall note:** restart Blender before overwriting an active install so `Scene.intelligent_uv_settings` is never live during reload.
+
+## Short Demo
+
+https://github.com/user-attachments/assets/c66db9fe-29cb-4989-8cb7-426010e7efd8
+
+[Download the v1.0.0 Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.0.0) · Credits: *Damaged Helmet* by `theblueturtle_` (CC-BY 4.0)
+
+## Concrete Example of the Result
+
+| Asset / Run (Blender 5.2 LTS) | Input | Result (`SmartUV` layer) |
+|---|---|---|
+| `PROP_Meccanico` (`showcase_pro.blend`) | 4,500 faces, existing UV layer | `13` islands, `0` overlaps; `Preview -> Discard` restores exact `5,544` seams with zero orphan backup layers |
+| `PROP_CapsulaCurva` (`showcase_pro.blend`) | 8,192 faces, `UDIM` (`max_tiles=3`) | Packed across UDIM tiles with `0` inter-island overlaps |
+| `bolt_action_rifle_7_62_1k.gltf` | 7 meshes (`All Selected Objects`) | `7/7` meshes unwrapped (`SmartUV` created), `0` overlaps |
+
+## Release & Publication Status
+
+| Channel | Status |
+|---|---|
+| **Blender Extensions** | `v0.40.1` native edition **awaiting review/approval** on [extensions.blender.org](https://extensions.blender.org/) (`v1.0.0` not uploaded yet pending `v0.40.1` approval) |
+| **GitHub Release** | [`v1.0.0`](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.0.0) (`intelligent_uv-1.0.0.zip` full edition with optional RizomUV + `intelligent_uv-1.0.0-nativo-extension.zip`) |
+| **Local Validated** | `v1.0.0` — `262/262` checks pass across `51` suites on Blender `5.2.0 LTS` (smoke `14/14`, pipeline `13/13`, version check `4/4`, UI probe `91` labels `flagged=0`, `G3_NATIVE OK`, clean install & `0.40.1 -> 1.0.0` upgrade verified) |
+
+---
+
+### Editions & What Changed in 1.0.0
 
 Two editions are built from the same source. The full edition, which carries
 the optional RizomUV integration, is distributed through GitHub Releases
@@ -25,8 +60,6 @@ build unless a forensic scan of every `.py` and `.toml` inside the ZIP finds
 zero occurrences of RizomUV, `subprocess` or external-launcher references. The
 external engine is absent, not merely disabled.
 
-### Changed in 1.0.0
-
 Added a single programmatic entry point (`api.py`) shared by operators and
 headless tools, updated `target_coverage` to drive real UV area fill inside
 the `[0, 1]` square, added area-balanced UDIM packing for single-material
@@ -35,16 +68,6 @@ meshes, added UV layer ownership controls (`uv_layer_choice` and
 batch runs by mesh datablock, fixed mirrored island stacking and duplicate-copy
 load detection, and made distortion and overlap reporting self-consistent. The
 full history is in [CHANGELOG.md](CHANGELOG.md).
-
-## Demo
-
-**Demo video (16:9):**
-
-https://github.com/user-attachments/assets/c66db9fe-29cb-4989-8cb7-426010e7efd8
-
-[Download the v1.0.0 Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.0.0)
-
-Credits: 3D Model: Damaged Helmet by theblueturtle_ (CC-BY 4.0)
 
 ---
 
@@ -212,8 +235,8 @@ defaults do not fit.
 
 ## Verification & Status
 
-- Full headless suite (1.0.0): **260/260 passing checks across 51 suites** on
-  Blender 5.2.0 LTS (`TOTALE_SUITE passati=260 falliti=0 totale=260 suite=51`),
+- Full headless suite (1.0.0): **262/262 passing checks across 51 suites** on
+  Blender 5.2.0 LTS (`TOTALE_SUITE passati=262 falliti=0 totale=262 suite=51`),
   including smoke **14/14**, pipeline **13/13**, and version consistency **4/4**.
 - UI probe (1.0.0): **91 unique static labels measured with `blf.dimensions`
   (flagged=0)** in Italian and English (`UI_SUMMARY labels=91 flagged=0
@@ -252,8 +275,8 @@ Blender). Run it from the repository root with:
 powershell -NoProfile -ExecutionPolicy Bypass -File .opencode\scripts\run_tests.ps1
 ```
 
-Current state: **260 passing checks across 51 suites** (full regression of
-2026-12-05 on Blender 5.2.0 LTS, `TOTALE_SUITE passati=260 falliti=0 totale=260 suite=51`; smoke
+Current state: **262 passing checks across 51 suites** (full regression of
+2026-12-05 on Blender 5.2.0 LTS, `TOTALE_SUITE passati=262 falliti=0 totale=262 suite=51`; smoke
 14/14, pipeline 13/13, version guard 4/4). The suite covers registration,
 properties, the seam pipeline, UV layout, `api.py`, UDIM packing, UV layer
 ownership, validation and the diagnostic operators; RizomUV integration

@@ -29,7 +29,33 @@ SEAM_BACKUP = "iuv_seam_backup"
 UV_BACKUP_SUFFIX = "_preview_backup"
 PREVIEW_TARGET_KEY = "iuv_preview_target_layer"
 PREVIEW_CREATED_KEY = "iuv_preview_created"
+PREVIEW_ACTIVE_KEY = "iuv_preview_active_layer"
 _META_CACHE = {}
+_ACTIVE_CACHE = {}
+
+
+def _set_saved_active(mesh, name):
+    """Records which UV layer was active before the preview ran."""
+    if mesh is None:
+        return
+    value = str(name or "")
+    _ACTIVE_CACHE[id(mesh)] = value
+    try:
+        mesh[PREVIEW_ACTIVE_KEY] = value
+    except (TypeError, AttributeError):
+        pass
+
+
+def _get_saved_active(mesh):
+    """Returns the recorded pre-preview active UV layer name (may be empty)."""
+    if mesh is None:
+        return ""
+    try:
+        if PREVIEW_ACTIVE_KEY in mesh:
+            return str(mesh[PREVIEW_ACTIVE_KEY] or "")
+    except (TypeError, AttributeError, KeyError):
+        pass
+    return _ACTIVE_CACHE.get(id(mesh), "")
 
 
 def set_pending_target(mesh, uv_layer_name, created_by_preview):
@@ -72,7 +98,8 @@ def clear_pending_target(mesh):
     if mesh is None:
         return
     _META_CACHE.pop(id(mesh), None)
-    for key in (PREVIEW_TARGET_KEY, PREVIEW_CREATED_KEY):
+    _ACTIVE_CACHE.pop(id(mesh), None)
+    for key in (PREVIEW_TARGET_KEY, PREVIEW_CREATED_KEY, PREVIEW_ACTIVE_KEY):
         try:
             if key in mesh:
                 del mesh[key]
@@ -297,6 +324,12 @@ def capture(mesh, uv_layer_name, created_by_preview=None):
     else:
         created_flag = bool(created_by_preview)
 
+    # Recorded before the backup layer is created: uv_layers.new() makes the
+    # new layer active, which would otherwise be mistaken for the original.
+    active_name = ""
+    if uv_layers is not None and uv_layers.active is not None:
+        active_name = uv_layers.active.name or ""
+
     ok, message = save_seams(mesh)
     messages.append(message)
     if not ok:
@@ -310,6 +343,7 @@ def capture(mesh, uv_layer_name, created_by_preview=None):
         return False, messages
 
     set_pending_target(mesh, uv_layer_name, created_flag)
+    _set_saved_active(mesh, active_name)
     return True, messages
 
 
@@ -335,7 +369,16 @@ def restore(mesh, uv_layer_name=None):
     ok = ok_uv and ok_seams
 
     if ok:
+        # Read before clear_backups drops the metadata; applied after, so the
+        # removal of the backup layer cannot leave another layer active.
+        active_name = _get_saved_active(mesh)
         clear_backups(mesh, target_name)
+        if active_name:
+            uv_layers = getattr(mesh, "uv_layers", None)
+            if uv_layers is not None:
+                layer = uv_layers.get(active_name)
+                if layer is not None:
+                    uv_layers.active = layer
 
     if hasattr(mesh, "update"):
         try:
