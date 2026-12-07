@@ -39,7 +39,7 @@ https://github.com/user-attachments/assets/c66db9fe-29cb-4989-8cb7-426010e7efd8
 
 | Channel | Status |
 |---|---|
-| **Blender Extensions** | `v0.40.1` native edition **awaiting review/approval** on [extensions.blender.org](https://extensions.blender.org/) (`v1.0.0` not uploaded yet pending `v0.40.1` approval) |
+| **Blender Extensions** | [`v1.0.0`](https://extensions.blender.org/add-ons/intelligent-uv/) native edition **Approved** on [extensions.blender.org](https://extensions.blender.org/add-ons/intelligent-uv/) |
 | **GitHub Release** | [`v1.0.0`](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.0.0) (`intelligent_uv-1.0.0.zip` full edition with optional RizomUV + `intelligent_uv-1.0.0-nativo-extension.zip`) |
 | **Local Validated** | `v1.0.0` — `262/262` checks pass across `51` suites on Blender `5.2.0 LTS` (smoke `14/14`, pipeline `13/13`, version check `4/4`, UI probe `91` labels `flagged=0`, `G3_NATIVE OK`, clean install & `0.40.1 -> 1.0.0` upgrade verified) |
 
