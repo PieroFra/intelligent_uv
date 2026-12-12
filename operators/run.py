@@ -81,6 +81,13 @@ class IntelligentUV_OT_Run(
         if cls._busy:
             return False
 
+        scene = getattr(context, "scene", None)
+        settings = getattr(scene, "intelligent_uv_settings", None) if scene is not None else None
+        if settings is not None and bool(getattr(settings, "process_selected", False)):
+            selected = getattr(context, "selected_objects", None) or ()
+            if any(o is not None and getattr(o, "type", None) == 'MESH' for o in selected):
+                return True
+
         obj = ContextGuard.get_context_object(context)
         return bool(obj) and obj.type == 'MESH'
 

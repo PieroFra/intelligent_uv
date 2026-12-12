@@ -1,7 +1,7 @@
 # Intelligent UV Mapping: Blender Add-on
 
 [![Blender](https://img.shields.io/badge/Blender-4.2%20LTS%20%E2%80%94%205.2%2B-blueviolet)](https://www.blender.org)
-[![Version](https://img.shields.io/badge/version-1.0.0-brightgreen)](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.0.0)
+[![Version](https://img.shields.io/badge/version-1.1.0-brightgreen)](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.1.0)
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-blue)](LICENSE)
 [![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/PieroFra/badge.svg)](https://hub.xerj.org/contributors/PieroFra)
 [![Downloads](https://img.shields.io/github/downloads/PieroFra/intelligent_uv/total?label=downloads)](https://github.com/PieroFra/intelligent_uv/releases)
@@ -9,14 +9,14 @@
 Automated UV unwrapping for Blender: curvature-driven seam planning, island
 merging, texel density normalization, and an optional bridge to RizomUV.
 
-Version 1.0.0 · targets Blender 4.2+ · tested against Blender 5.2 LTS  
+Version 1.1.0 · targets Blender 4.2+ · tested against Blender 5.2 LTS  
 Author: Pierfrancesco Diodato · License: GPL-3.0-or-later
 
 ## Quick Install
 
 - **Recommended Blender Version:** **Blender 5.2 LTS** (tested locally) · **Minimum:** **Blender 4.2 LTS** (`blender_manifest.toml`).
 
-1. Download **`intelligent_uv-1.0.0.zip`** (full edition with optional RizomUV bridge) or **`intelligent_uv-1.0.0-nativo-extension.zip`** (Blender-only native edition) from the [v1.0.0 GitHub Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.0.0).
+1. Download **`intelligent_uv-1.1.0.zip`** (full edition with optional RizomUV bridge) or **`intelligent_uv-1.1.0-nativo-extension.zip`** (Blender-only native edition) from the [v1.1.0 GitHub Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.1.0).
 2. In Blender, open **Edit > Preferences > Add-ons > Install from Disk...** (legacy ZIP) or **Edit > Preferences > Get Extensions > Install from Disk...** (native extension ZIP).
 3. Enable **Intelligent UV Mapping** and open **3D Viewport > Sidebar (`N`) > Intelligent UV**.
 4. **Reinstall note:** restart Blender before overwriting an active install so `Scene.intelligent_uv_settings` is never live during reload.
@@ -25,7 +25,7 @@ Author: Pierfrancesco Diodato · License: GPL-3.0-or-later
 
 https://github.com/user-attachments/assets/c66db9fe-29cb-4989-8cb7-426010e7efd8
 
-[Download the v1.0.0 Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.0.0) · Credits: *Damaged Helmet* by `theblueturtle_` (CC-BY 4.0)
+[Download the v1.1.0 Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.1.0) · Credits: *Damaged Helmet* by `theblueturtle_` (CC-BY 4.0)
 
 ## Concrete Example of the Result
 
@@ -39,18 +39,18 @@ https://github.com/user-attachments/assets/c66db9fe-29cb-4989-8cb7-426010e7efd8
 
 | Channel | Status |
 |---|---|
-| **Blender Extensions** | [`v1.0.0`](https://extensions.blender.org/add-ons/intelligent-uv/) native edition **Approved** on [extensions.blender.org](https://extensions.blender.org/add-ons/intelligent-uv/) |
-| **GitHub Release** | [`v1.0.0`](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.0.0) (`intelligent_uv-1.0.0.zip` full edition with optional RizomUV + `intelligent_uv-1.0.0-nativo-extension.zip`) |
-| **Local Validated** | `v1.0.0` — `262/262` checks pass across `51` suites on Blender `5.2.0 LTS` (smoke `14/14`, pipeline `13/13`, version check `4/4`, UI probe `91` labels `flagged=0`, `G3_NATIVE OK`, clean install & `0.40.1 -> 1.0.0` upgrade verified) |
+| **Blender Extensions** | [`v1.1.0`](https://extensions.blender.org/add-ons/intelligent-uv/) native edition on [extensions.blender.org](https://extensions.blender.org/add-ons/intelligent-uv/) |
+| **GitHub Release** | [`v1.1.0`](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.1.0) (`intelligent_uv-1.1.0.zip` full edition with optional RizomUV + `intelligent_uv-1.1.0-nativo-extension.zip`) |
+| **Local Validated** | `v1.1.0` — `266/266` checks pass across `52` suites on Blender `5.2.0 LTS` (smoke `14/14`, pipeline `13/13`, version check `4/4`, v1.1.0 guards & multi-preview `4/4`, UI probe `92` labels `flagged=0`, `G3_NATIVE OK`) |
 
 ---
 
-### Editions & What Changed in 1.0.0
+### Editions & What Changed in 1.1.0
 
 Two editions are built from the same source. The full edition, which carries
 the optional RizomUV integration, is distributed through GitHub Releases
-(v1.0.0); it is not distributed on Blender Extensions for this version. The
-native edition for Blender Extensions (1.0.0, built by
+(v1.1.0); it is not distributed on Blender Extensions for this version. The
+native edition for Blender Extensions (1.1.0, built by
 `.opencode/scripts/build_extension_native.ps1`)
 physically excludes `rizomuv_bridge.py`, `rizomuv_link.py`,
 `rizomuv_script.py` and `manual_io.py` from the package, strips every
@@ -60,14 +60,13 @@ build unless a forensic scan of every `.py` and `.toml` inside the ZIP finds
 zero occurrences of RizomUV, `subprocess` or external-launcher references. The
 external engine is absent, not merely disabled.
 
-Added a single programmatic entry point (`api.py`) shared by operators and
-headless tools, updated `target_coverage` to drive real UV area fill inside
-the `[0, 1]` square, added area-balanced UDIM packing for single-material
-meshes, added UV layer ownership controls (`uv_layer_choice` and
-`uv_layer_mode` with failed-run cleanup and preview tracking), deduplicated
-batch runs by mesh datablock, fixed mirrored island stacking and duplicate-copy
-load detection, and made distortion and overlap reporting self-consistent. The
-full history is in [CHANGELOG.md](CHANGELOG.md).
+In **1.1.0**, added a compact **Last Run Summary** card (`islands · fill · overlaps`)
+and an `8/8 UV layers full` guard in the Sidebar, made non-destructive **Preview**
+protect every selected mesh in batch mode (`All Selected Objects`) with automatic
+active-object restore and view-layer-wide `Apply`/`Discard`, guarded Blender's
+8-UV-layer cap against silent in-place overwrite or leftover seams on failed runs,
+and enabled `Unwrap`/`Preview` when `All Selected Objects` is active even if the
+active object is an Empty or Armature. The full history is in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -123,7 +122,7 @@ full history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Installation
 
-Install the release ZIP (`intelligent_uv-1.0.0.zip`, attached to the v1.0.0
+Install the release ZIP (`intelligent_uv-1.1.0.zip`, attached to the v1.1.0
 release on the GitHub releases page) through **Edit > Preferences > Add-ons >
 Install from Disk**, or copy the `intelligent_uv` folder into your Blender
 `scripts/addons` directory. The panel appears in the 3D View sidebar (N) under the
@@ -235,11 +234,11 @@ defaults do not fit.
 
 ## Verification & Status
 
-- Full headless suite (1.0.0): **262/262 passing checks across 51 suites** on
-  Blender 5.2.0 LTS (`TOTALE_SUITE passati=262 falliti=0 totale=262 suite=51`),
-  including smoke **14/14**, pipeline **13/13**, and version consistency **4/4**.
-- UI probe (1.0.0): **91 unique static labels measured with `blf.dimensions`
-  (flagged=0)** in Italian and English (`UI_SUMMARY labels=91 flagged=0
+- Full headless suite (1.1.0): **266/266 passing checks across 52 suites** on
+  Blender 5.2.0 LTS (`RISULTATO passati=266 falliti=0 totale=266`),
+  including smoke **14/14**, pipeline **13/13**, v1.1.0 guards & multi-preview **4/4**, and version consistency **4/4**.
+- UI probe (1.1.0): **92 unique static labels measured with `blf.dimensions`
+  (flagged=0)** in Italian and English (`UI_SUMMARY labels=92 flagged=0
   region_width=561 min_safe_width=422`).
 - **G1 Blender 5.2 GUI gate, 2026-12-05**: clean install lifecycle and real
   Blender 5.2 GUI runs on `bolt_action_rifle_7_62_1k.gltf` (7/7 meshes, 19,985
@@ -275,9 +274,9 @@ Blender). Run it from the repository root with:
 powershell -NoProfile -ExecutionPolicy Bypass -File .opencode\scripts\run_tests.ps1
 ```
 
-Current state: **262 passing checks across 51 suites** (full regression of
-2026-12-05 on Blender 5.2.0 LTS, `TOTALE_SUITE passati=262 falliti=0 totale=262 suite=51`; smoke
-14/14, pipeline 13/13, version guard 4/4). The suite covers registration,
+Current state: **266 passing checks across 52 suites** (full regression of
+2026-12-12 on Blender 5.2.0 LTS, `RISULTATO passati=266 falliti=0 totale=266`; smoke
+14/14, pipeline 13/13, v1.1.0 guards 4/4, version guard 4/4). The suite covers registration,
 properties, the seam pipeline, UV layout, `api.py`, UDIM packing, UV layer
 ownership, validation and the diagnostic operators; RizomUV integration
 remains uncovered headless because it needs the external program installed.

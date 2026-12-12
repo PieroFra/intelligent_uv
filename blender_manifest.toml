@@ -1,8 +1,8 @@
 schema_version = "1.0.0"
 
 id = "intelligent_uv"
-version = "1.0.0"
-changelog = "v1.0.0: single programmatic entry point (api.py), real fill-driven target_coverage, single-material balanced UDIM with per-tile packing, UV layer ownership controls and rollback, mesh-datablock batch deduplication, self-consistent distortion/overlap reporting, mirrored island stacking, and duplicate-copy load warning."
+version = "1.1.0"
+changelog = "v1.1.0: 8-UV-layer cap protection (blocks silent overwrite when backup cannot fit and prevents leftover seams on failed runs), multi-object Preview capture/apply/discard with active-object restore, non-mesh active object support when All Selected Objects is enabled, and Sidebar Last Run quality summary."
 name = "Intelligent UV Mapping"
 tagline = "Shape-clustering and curvature UV unwrapping with UDIM support"
 maintainer = "Pierfrancesco Diodato"

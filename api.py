@@ -26,6 +26,21 @@ from .texel_density import TexelDensityNormalizer
 from .uv_executor import MinimalUVExecutor
 
 
+LAST_RUN_SUMMARY = {}
+
+
+def set_last_run_summary(summary):
+    """Records the latest unwrap summary for optional display in the Sidebar."""
+    LAST_RUN_SUMMARY.clear()
+    if isinstance(summary, dict):
+        LAST_RUN_SUMMARY.update(summary)
+
+
+def clear_last_run_summary():
+    """Clears any stored last-run summary."""
+    LAST_RUN_SUMMARY.clear()
+
+
 def default_settings():
     """Returns a SimpleNamespace with defaults matching IntelligentUVProperties."""
     return SimpleNamespace(
@@ -119,16 +134,24 @@ def _resolve_and_record_target(state):
 
 
 def cleanup_failed_uv_layer(state):
-    """Removes a newly created target UV layer and restores previous active index on failure."""
+    """Removes a newly created target UV layer, restores previous active index, and reverts pre-run seams on failure."""
     if not isinstance(state, dict):
-        return False
-    if not state.get("target_will_create") or not state.get("created_uv_layer"):
         return False
     obj = state.get("obj")
     mesh = getattr(obj, "data", None) if obj is not None else None
+    removed = False
+    saved_seams = state.get("pre_write_seams")
+    if mesh is not None and saved_seams is not None:
+        try:
+            SeamMarker.mark_real_seams(mesh, saved_seams)
+        except Exception:
+            pass
+        state["pre_write_seams"] = None
+    if not state.get("target_will_create") or not state.get("created_uv_layer"):
+        return removed
     uv_layers = getattr(mesh, "uv_layers", None) if mesh is not None else None
     if uv_layers is None:
-        return False
+        return removed
     target_name = state.get("target_uv_layer")
     removed = False
     if target_name:
@@ -466,6 +489,7 @@ def prepare_write(state, report=None):
     target_name, will_create = _resolve_and_record_target(state)
 
     if bool(getattr(settings, "dry_run", False)):
+        state["write_aborted"] = False
         _emit(
             report,
             "INFO",
@@ -477,7 +501,17 @@ def prepare_write(state, report=None):
         )
         return False
 
+    uv_layers = getattr(obj.data, "uv_layers", None)
+
     if will_create:
+        if uv_layers is not None and len(uv_layers) >= 8:
+            state["write_aborted"] = True
+            state["write_abort_reason"] = (
+                f"Mesh already has the maximum of 8 UV layers; cannot create "
+                f"'{target_name}'. Remove or merge a UV layer first."
+            )
+            _emit(report, "ERROR", f"{obj.name}: {state['write_abort_reason']}")
+            return False
         _emit(report, "INFO", f"UV target: creating new layer '{target_name}'")
     else:
         preview_active = preview.has_pending(obj.data)
@@ -496,7 +530,24 @@ def prepare_write(state, report=None):
             backed_up, backup_msg = MinimalUVExecutor.backup_uv_layer(
                 obj.data, target_name
             )
-            _emit(report, "INFO" if backed_up else "WARNING", backup_msg)
+            if not backed_up:
+                state["write_aborted"] = True
+                state["write_abort_reason"] = backup_msg
+                _emit(report, "ERROR", f"{obj.name}: {backup_msg}")
+                return False
+            _emit(report, "INFO", backup_msg)
+
+    edges = getattr(obj.data, "edges", None)
+    if edges is not None:
+        try:
+            prev_seams = [False] * len(edges)
+            if hasattr(edges, "foreach_get"):
+                edges.foreach_get("use_seam", prev_seams)
+            else:
+                prev_seams = [bool(e.use_seam) for e in edges]
+            state["pre_write_seams"] = prev_seams
+        except Exception:
+            state["pre_write_seams"] = None
 
     success, message = SeamMarker.mark_real_seams(obj.data, seam_plan.is_seam)
     _emit(report, "INFO" if success else "WARNING", message)
@@ -923,6 +974,28 @@ def build_final_report(state, report=None):
     state["fill_result"] = fill_result
     state["distortion_result"] = distortion_dict
     state["overlap_summary"] = overlap_summary
+
+    cov_val = None
+    tiles_val = 1
+    if isinstance(fill_result, dict):
+        cov_val = fill_result.get("coverage_per_tile", fill_result.get("coverage"))
+        tiles_val = int(fill_result.get("tiles", 1) or 1)
+    if fill_result and "island_count" in fill_result:
+        final_islands = int(fill_result["island_count"])
+    elif state.get("island_analysis") is not None and getattr(state["island_analysis"], "islands", None) is not None:
+        final_islands = len(state["island_analysis"].islands)
+    else:
+        final_islands = int(seam_plan.region_count or 0)
+    real_ov = int((overlap_summary or {}).get("real", 0) or 0)
+    set_last_run_summary({
+        "object": str(getattr(obj, "name", "") or ""),
+        "uv_layer": _resolved_target_layer(state),
+        "islands": final_islands,
+        "seams": len(seam_plan.seam_edges),
+        "coverage": float(cov_val) if cov_val is not None else None,
+        "tiles": tiles_val,
+        "overlaps": real_ov,
+    })
 
 
 def run_native_pipeline(
@@ -1377,6 +1450,8 @@ def run_pipeline(obj, settings=None, context=None, report=None, global_density=N
         seam_count = len(seam_plan.seam_edges)
 
         if not prepare_write(state, report=_collect_report):
+            if state.get("write_aborted"):
+                return _blocked_result(obj_name=obj_name, faces=face_count)
             timings_ms["total"] = round((time.perf_counter() - t_total0) * 1000.0, 2)
             return {
                 "ok": True,

@@ -52,6 +52,7 @@ try {
     if ($manifestNative -notmatch 'Blender-only"') {
         throw 'Tagline nativa non applicata al manifest di staging.'
     }
+    $manifestNative = $manifestNative -replace '(?m)^files\s*=\s*"[^"]*"\r?\n?', "files = `"Save user presets`"`r`n"
     $manifestNative = $manifestNative -replace '(?m)^network\s*=\s*"[^"]*"\r?\n?', ''
     $manifestNative = $manifestNative.TrimEnd() + "`r`n"
     if ($manifestNative -match 'RizomUV' -or $manifestNative -match '(?m)^network\s*=') {
@@ -211,8 +212,8 @@ try {
         if ($manZip -match 'RizomUV' -or $manZip -match '(?m)^network\s*=') {
             throw 'Manifest nello ZIP contiene network o riferimenti a RizomUV.'
         }
-        if ($manZip -notmatch '(?m)^files = "Save presets and export or import FBX files for UV editing"\r?$') {
-            throw 'Manifest nello ZIP: permission files mancante.'
+        if ($manZip -notmatch '(?m)^files = "Save user presets"\r?$') {
+            throw 'Manifest nello ZIP: permission files nativa mancante.'
         }
         if ($manZip -notmatch 'Curvature and shape-clustering UV unwrapping, Blender-only') {
             # Diagnostica: senza il contenuto reale non si distingue riscrittura

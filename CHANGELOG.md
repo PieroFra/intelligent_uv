@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.1.0 - 2026-12-12
+
+**Added**
+
+- Sidebar **Last Run Summary** card in `ui.py` (`api.LAST_RUN_SUMMARY`): displays the latest unwrapped object, target UV layer, island count, UV fill percentage (with multi-tile count on UDIM layouts), and verified overlap count right under the action buttons.
+- Proactive `8/8 UV layers full: free a slot first` alert in the Sidebar (`ui.py`) whenever creating a new target UV layer or UV backup would exceed Blender's 8-UV-map limit.
+
+**Fixed**
+
+- Silent data loss at Blender's 8-UV-layer cap (`api.prepare_write`, `uv_executor.backup_uv_layer`): when `backup_uv_layer=True` and the mesh already holds 8 UV layers without an existing `<name>_backup`, `prepare_write` now aborts cleanly with an explicit error before overwriting the existing UV layer or marking seams.
+- Leftover seams on failed runs (`api.prepare_write`, `api.cleanup_failed_uv_layer`): `prepare_write` verifies UV layer capacity up front and snapshots `pre_write_seams`, restoring pre-run edge seams if the subsequent unwrap fails.
+- Misleading error message at the 8-UV-layer limit in `MinimalUVExecutor.ensure_uv_layer` (`uv_executor.py`): `uv_layers.new()` returning `None` now raises a clear `"Mesh already has the maximum of 8 UV layers"` error instead of `"exists but could not be made active"`.
+- Multi-object non-destructive Preview (`operators/preview_ops.py`, `operators/batch.py`, `ui.py`): with `All Selected Objects` (`process_selected=True`), `Preview` now captures backups across every unique selected mesh, restores the original active object at the end of the batch, and `Apply` / `Discard` plus the Sidebar `Preview waiting` banner track all pending meshes in the View Layer even if the active object changes.
+- `Unwrap` and `Preview` `poll()` (`operators/run.py`, `operators/preview_ops.py`) now stay enabled when `All Selected Objects` is active and at least one selected object is a Mesh, even if the active object is an Empty, Armature, or `None`.
+- Native Blender Extensions manifest (`build_extension_native.ps1`) now scopes `permissions.files` to `"Save user presets"`, matching the removal of `manual_io.py` from the Blender-only artifact.
+
+**Tests**
+
+- Added `tests/test_v110_guards_and_preview.py` (4/4 checks covering 8-UV-layer data-loss guard, zero leftover seams on failed `CREATE_NEW`, multi-object `Preview -> Discard` + active object restore, and non-mesh active object batch execution + `LAST_RUN_SUMMARY`).
+
 ## 1.0.0 - 2026-12-05
 
 **Added**

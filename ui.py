@@ -9,6 +9,7 @@ import os
 
 import bpy
 
+from . import api as _api
 from . import capabilities
 from . import preview as _preview
 
@@ -245,18 +246,47 @@ class VIEW3D_PT_IntelligentUV(bpy.types.Panel):
                 IntelligentUV_OT_DeletePreset.bl_idname, text="", icon='REMOVE'
             ).preset_name = settings.active_preset_name
 
-        obj = context.active_object
-        pending = (
-            obj is not None and obj.type == 'MESH'
-            and _preview.has_pending(obj.data)
-        )
+        pending_objs = []
+        seen_meshes = set()
+        candidates = []
+        obj = getattr(context, "active_object", None)
+        if obj is not None:
+            candidates.append(obj)
+        for sel in (getattr(context, "selected_objects", None) or ()):
+            if sel is not None:
+                candidates.append(sel)
+        vl = getattr(context, "view_layer", None)
+        vl_objs = getattr(vl, "objects", None) if vl is not None else None
+        if vl_objs is not None:
+            try:
+                for item in vl_objs:
+                    if item is not None:
+                        candidates.append(item)
+            except Exception:
+                pass
+        for item in candidates:
+            try:
+                if getattr(item, "type", None) != 'MESH' or item.data is None:
+                    continue
+                ptr = item.data.as_pointer() if hasattr(item.data, "as_pointer") else id(item.data)
+            except Exception:
+                continue
+            if ptr in seen_meshes:
+                continue
+            seen_meshes.add(ptr)
+            if _preview.has_pending(item.data):
+                pending_objs.append(item)
 
-        if pending:
+        if pending_objs:
             # While a preview is waiting, deciding on it is the only sensible
             # next action, so nothing else competes for attention.
             box_pending = layout.box()
             box_pending.alert = True
-            box_pending.label(text="Preview waiting", icon='INFO')
+            if len(pending_objs) == 1:
+                pending_text = f"Preview waiting: {pending_objs[0].name}"
+            else:
+                pending_text = f"Preview waiting ({len(pending_objs)} meshes)"
+            box_pending.label(text=pending_text, icon='INFO')
             row = box_pending.row(align=True)
             row.scale_y = 1.4
             row.operator(
@@ -279,6 +309,24 @@ class VIEW3D_PT_IntelligentUV(bpy.types.Panel):
         row = layout.row(align=True)
         row.operator(IntelligentUV_OT_Check.bl_idname, icon='CHECKMARK')
         row.prop(settings, "dry_run", toggle=True, icon='HIDE_OFF')
+
+        summary = _api.LAST_RUN_SUMMARY
+        if summary and summary.get("object"):
+            box_last = layout.box()
+            ov = int(summary.get("overlaps", 0) or 0)
+            cov = summary.get("coverage")
+            tiles = int(summary.get("tiles", 1) or 1)
+            cov_txt = f"{cov * 100.0:.1f}%" if cov is not None else "n/a"
+            if tiles > 1 and cov is not None:
+                cov_txt += f" ({tiles} tiles)"
+            icon_last = 'ERROR' if ov > 0 else 'CHECKMARK'
+            box_last.label(
+                text=f"Last: {summary['object']} [{summary.get('uv_layer', 'SmartUV')}]",
+                icon=icon_last,
+            )
+            box_last.label(
+                text=f"{summary.get('islands', 0)} islands · {cov_txt} fill · {ov} overlaps"
+            )
 
         if IntelligentUV_OT_Run._busy:
             warn = layout.row()
@@ -437,11 +485,26 @@ class VIEW3D_PT_IntelligentUV(bpy.types.Panel):
             resolved_name, will_create = MinimalUVExecutor.resolve_target_uv_layer(
                 active_mesh, settings
             )
+            uv_count = len(getattr(active_mesh, "uv_layers", ()) or ())
+            uv_layers_coll = getattr(active_mesh, "uv_layers", None)
+            bkp_exists = (
+                uv_layers_coll is not None
+                and hasattr(uv_layers_coll, "get")
+                and uv_layers_coll.get(f"{resolved_name}_backup") is not None
+            )
+            needs_slot = will_create or (
+                bool(settings.backup_uv_layer) and not bkp_exists
+            )
             if will_create:
                 target_label = f"Target: create '{resolved_name}'"
             else:
                 bkp_note = "backup" if settings.backup_uv_layer else "no backup"
                 target_label = f"Target: overwrite '{resolved_name}' ({bkp_note})"
+            col.label(text=target_label, icon='GROUP_UVS')
+            if uv_count >= 8 and needs_slot:
+                warn_uv = col.row()
+                warn_uv.alert = True
+                warn_uv.label(text="8/8 UV layers full: free a slot first", icon='ERROR')
         else:
             base_name = (settings.uv_layer_name or "SmartUV").strip() or "SmartUV"
             if settings.uv_layer_mode == 'CREATE_NEW':
@@ -449,7 +512,7 @@ class VIEW3D_PT_IntelligentUV(bpy.types.Panel):
             else:
                 bkp_note = "backup" if settings.backup_uv_layer else "no backup"
                 target_label = f"Target: '{base_name}' ({bkp_note})"
-        col.label(text=target_label, icon='GROUP_UVS')
+            col.label(text=target_label, icon='GROUP_UVS')
         col.prop(settings, "report_distortion")
         col.prop(settings, "check_overlaps")
 

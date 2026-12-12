@@ -99,6 +99,12 @@ class BatchQueueMixin:
         self._failed_names = []
         self._failed_reasons = []
         self._global_density = None
+        self._prev_active_object = None
+        if context is not None:
+            try:
+                self._prev_active_object = context.view_layer.objects.active
+            except Exception:
+                self._prev_active_object = None
 
         type(self)._busy = True
 
@@ -235,6 +241,15 @@ class BatchQueueMixin:
         self._state = None
         self._end_progress(context)
 
+        prev_active = getattr(self, "_prev_active_object", None)
+        if prev_active is not None and context is not None:
+            try:
+                if prev_active.name in context.view_layer.objects:
+                    context.view_layer.objects.active = prev_active
+            except Exception:
+                pass
+        self._prev_active_object = None
+
         summary = self._batch_summary(aborted)
         self._report(
             "WARNING" if (aborted or self._failed_names) else "INFO", summary
@@ -292,6 +307,15 @@ class BatchQueueMixin:
         self._state = None
         self._end_progress(context)
 
+        prev_active = getattr(self, "_prev_active_object", None)
+        if prev_active is not None and context is not None:
+            try:
+                if prev_active.name in context.view_layer.objects:
+                    context.view_layer.objects.active = prev_active
+            except Exception:
+                pass
+        self._prev_active_object = None
+
     # ------------------------------------------------------------------
     # Single object
     # ------------------------------------------------------------------
@@ -344,8 +368,13 @@ class BatchQueueMixin:
         self._update_progress(40)
 
         if not self._prepare_write(context, state):
-            # Dry run: nothing was written, and nothing should be.
-            self._mark_ok(name)
+            if state.get("write_aborted"):
+                self._mark_failed(
+                    name, state.get("write_abort_reason") or "write aborted"
+                )
+            else:
+                # Dry run: nothing was written, and nothing should be.
+                self._mark_ok(name)
             self._advance_queue()
             return None
 

@@ -148,6 +148,11 @@ class MinimalUVExecutor:
 
         uv = uv_layers.get(name)
         if not uv:
+            if len(uv_layers) >= 8:
+                raise RuntimeError(
+                    f"Mesh already has the maximum of 8 UV layers; cannot create "
+                    f"'{name}'. Remove or merge a UV layer first."
+                )
             try:
                 uv = uv_layers.new(name=name)
             except (AttributeError, TypeError):
@@ -160,6 +165,11 @@ class MinimalUVExecutor:
                     raise RuntimeError(
                         f"Unable to create UV layer '{name}': {exc}"
                     ) from exc
+            if uv is None:
+                raise RuntimeError(
+                    f"Mesh already has the maximum of 8 UV layers; cannot create "
+                    f"'{name}'. Remove or merge a UV layer first."
+                )
 
         if not cls.set_active_uv_layer(uv_layers, uv):
             raise RuntimeError(
@@ -207,10 +217,18 @@ class MinimalUVExecutor:
             existing = uv_layers.get(backup_name)
             if existing is not None:
                 uv_layers.remove(existing)
+            elif len(uv_layers) >= 8:
+                return False, (
+                    f"Mesh already has the maximum of 8 UV layers; cannot create "
+                    f"backup '{backup_name}'. Remove a UV layer or disable Backup UV Layer."
+                )
 
             backup = uv_layers.new(name=backup_name)
             if backup is None:
-                return False, "Unable to create the backup UV layer."
+                return False, (
+                    f"Mesh already has the maximum of 8 UV layers; cannot create "
+                    f"backup '{backup_name}'. Remove a UV layer or disable Backup UV Layer."
+                )
 
             count = min(len(source.data), len(backup.data))
 
