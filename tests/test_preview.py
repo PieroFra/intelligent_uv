@@ -403,6 +403,8 @@ def test_restore_clears_pending_when_no_prior_uv_and_run_cancelled():
         ok_r, _results = preview_mod.restore(mesh, "SmartUV")
         assert ok_r is True, "restore() doveva riuscire e sbloccare pending: %r" % (_results,)
         assert not preview_mod.has_pending(mesh), "has_pending rimasto bloccato a True"
+        assert mesh.attributes.get(preview_mod.SEAM_BACKUP) is None, (
+            "il backup %s non e' stato rimosso" % preview_mod.SEAM_BACKUP)
         assert mesh.edges[0].use_seam is True, "seam preesistente non ripristinata"
         return "restore senza layer preesistente ne' creato: pending pulito"
     finally:

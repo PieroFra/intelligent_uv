@@ -28,6 +28,9 @@ import bpy
 
 COPY_NAME = "iuv_native_package_copy"
 EXCLUDED = ("rizomuv_bridge.py", "rizomuv_link.py", "rizomuv_script.py")
+# The native edition also drops the modules that shell out to an external
+# program (operators/external.py) or drive the manual FBX round trip.
+NATIVE_EXTRA_EXCLUDED = ("external.py", "manual_io.py")
 SKIPPED_DIRS = ("__pycache__", "tests", "_esperimenti", ".git", ".opencode",
                 "dist", "docs")
 
@@ -42,6 +45,13 @@ def _ignore(directory, names):
     del directory
     return {name for name in names
             if name in EXCLUDED or name in SKIPPED_DIRS}
+
+
+def _ignore_native(directory, names):
+    """copytree filter for the extension copy: no external engine, no manual IO."""
+    del directory
+    dropped = set(EXCLUDED) | set(NATIVE_EXTRA_EXCLUDED) | set(SKIPPED_DIRS)
+    return {name for name in names if name in dropped}
 
 
 def make_copy():
@@ -69,6 +79,110 @@ def make_copy():
     patched = re.sub(pattern, "EXTERNAL_ENGINE_ENABLED = False", source)
     with open(cap_path, "w", encoding="utf-8") as handle:
         handle.write(patched)
+    return temp_dir, copy_path
+
+
+def _strip_external_engine(copy_path):
+    """Applies the extension strips from build_extension_native.ps1.
+
+    The stub `_start_external` the packaging injects into operators/run.py is
+    deliberately NOT injected here: this copy must prove that the native
+    operator inherits the method from NativePipelineMixin instead of relying
+    on a generated line.
+    """
+    run_path = os.path.join(copy_path, "operators", "run.py")
+    with open(run_path, "r", encoding="utf-8") as handle:
+        run_text = handle.read()
+    run_text = re.sub(
+        r"(?m)^from \.external import ExternalEngineMixin\r?\n", "", run_text)
+    run_text = re.sub(
+        r"(?m)^[ \t]*ExternalEngineMixin,\r?\n", "", run_text)
+    assert "ExternalEngineMixin" not in run_text, (
+        "Strip di run.py incompleto: ExternalEngineMixin ancora presente")
+    with open(run_path, "w", encoding="utf-8") as handle:
+        handle.write(run_text)
+
+    init_path = os.path.join(copy_path, "__init__.py")
+    with open(init_path, "r", encoding="utf-8") as handle:
+        init_text = handle.read()
+    init_text = re.sub(r"(?m)^.*rizomuv_bridge.*\r?\n", "", init_text)
+    init_text = re.sub(
+        r"(?m)^from \.manual_io import MANUAL_IO_CLASSES\r?\n", "", init_text)
+    init_text = init_text.replace(" + MANUAL_IO_CLASSES", "")
+    assert "manual_io" not in init_text and "MANUAL_IO_CLASSES" not in init_text, (
+        "Strip di __init__.py incompleto: manual_io ancora referenziato")
+    with open(init_path, "w", encoding="utf-8") as handle:
+        handle.write(init_text)
+
+    ui_path = os.path.join(copy_path, "ui.py")
+    with open(ui_path, "r", encoding="utf-8") as handle:
+        ui_text = handle.read()
+    # External Editor box (rizomuv_path, Export/Import FBX).
+    ui_text = re.sub(
+        r"(?s)\r?\n        # RizomUV round trip: export, work by hand, import\."
+        r".*?icon='FILEBROWSER',\r?\n        \)",
+        "",
+        ui_text,
+    )
+    # use_rizomuv block and everything after it, as the packaging does.
+    ui_text = re.sub(
+        r'(?s)\r?\n        col\.separator\(\)\r?\n'
+        r'        col\.prop\(settings, "use_rizomuv"\).*$',
+        "\n",
+        ui_text,
+    )
+    ui_text = re.sub(
+        r'(?s)\r?\n    "RizomUV Auto - batch hand-off, waits for the islands '
+        r'to come back\.",\r?\n    "RizomUV Live Link - keeps the session open '
+        r'and syncs both ways\.",\r?\n    "RizomUV Lua Script - drives RizomUV '
+        r'headless, no GUI needed\.",',
+        "",
+        ui_text,
+    )
+    ui_text = re.sub(
+        r"(?s)\r?\nfrom \.manual_io import \(.*?\r?\n\)\r?\n", "\n", ui_text)
+    for token in ("manual_io", "RizomUV", "use_rizomuv",
+                  "ExportFBX", "ImportFBX", "last_import_candidate"):
+        assert token not in ui_text, (
+            "Strip di ui.py incompleto, token ancora presente: " + token)
+    with open(ui_path, "w", encoding="utf-8") as handle:
+        handle.write(ui_text)
+
+
+def make_native_copy():
+    """Copies the package without the external engine and without manual IO.
+
+    Mirrors the Blender Extensions edition: the three RizomUV modules,
+    operators/external.py and manual_io.py are absent from disk, the
+    capability is written False, and the imports/UI blocks are stripped the
+    same way build_extension_native.ps1 strips them.
+    """
+    root = package_root()
+    missing = [name for name in EXCLUDED
+               if not os.path.isfile(os.path.join(root, name))]
+    missing += [name for name in NATIVE_EXTRA_EXCLUDED
+                if not os.path.isfile(os.path.join(root, name))
+                and not os.path.isfile(
+                    os.path.join(root, "operators", name))]
+    assert not missing, (
+        "Il progetto non contiene i moduli da escludere, il test non prova "
+        "nulla: " + repr(missing))
+
+    temp_dir = tempfile.mkdtemp(prefix="iuv_native_no_ext_")
+    copy_path = os.path.join(temp_dir, COPY_NAME)
+    shutil.copytree(root, copy_path, ignore=_ignore_native)
+
+    cap_path = os.path.join(copy_path, "capabilities.py")
+    with open(cap_path, "r", encoding="utf-8") as handle:
+        source = handle.read()
+    pattern = r"(?m)^EXTERNAL_ENGINE_ENABLED[ \t]*=.*$"
+    assert len(re.findall(pattern, source)) == 1, (
+        "capabilities.py della copia non espone il flag da pinnare: "
+        + cap_path)
+    with open(cap_path, "w", encoding="utf-8") as handle:
+        handle.write(re.sub(pattern, "EXTERNAL_ENGINE_ENABLED = False", source))
+
+    _strip_external_engine(copy_path)
     return temp_dir, copy_path
 
 
@@ -237,62 +351,74 @@ def test_copied_package_registers_and_runs_native():
     assert not os.path.exists(temp_dir), "Directory temporanea non rimossa"
 
 
-def _strip_extension_native_files(copy_path):
-    """Applies the native extension exclusions/strips without injecting _start_external."""
-    for rel in (os.path.join("operators", "external.py"), "manual_io.py"):
-        target = os.path.join(copy_path, rel)
-        if os.path.exists(target):
-            os.remove(target)
-
-    run_path = os.path.join(copy_path, "operators", "run.py")
-    with open(run_path, "r", encoding="utf-8") as handle:
-        run_txt = handle.read()
-    run_txt = re.sub(r"(?m)^from \.external import ExternalEngineMixin\r?\n", "", run_txt)
-    run_txt = re.sub(r"(?m)^\s*ExternalEngineMixin,\r?\n", "", run_txt)
-    with open(run_path, "w", encoding="utf-8") as handle:
-        handle.write(run_txt)
-
-    init_path = os.path.join(copy_path, "__init__.py")
-    with open(init_path, "r", encoding="utf-8") as handle:
-        init_txt = handle.read()
-    init_txt = re.sub(r"(?m)^from \.manual_io import MANUAL_IO_CLASSES\r?\n", "", init_txt)
-    init_txt = init_txt.replace(" + MANUAL_IO_CLASSES", "")
-    with open(init_path, "w", encoding="utf-8") as handle:
-        handle.write(init_txt)
-
-    ui_path = os.path.join(copy_path, "ui.py")
-    with open(ui_path, "r", encoding="utf-8") as handle:
-        ui_txt = handle.read()
-    ui_txt = re.sub(
-        r"(?s)\r?\n        # RizomUV round trip: export, work by hand, import\..*?icon='FILEBROWSER',\r?\n        \)",
-        "",
-        ui_txt,
-    )
-    ui_txt = re.sub(r'(?s)\r?\n        col\.separator\(\)\r?\n        col\.prop\(settings, "use_rizomuv"\).*$', "\n", ui_txt)
-    ui_txt = re.sub(r"(?s)\r?\nfrom \.manual_io import \(.*?\r?\n\)\r?\n", "\n", ui_txt)
-    with open(ui_path, "w", encoding="utf-8") as handle:
-        handle.write(ui_txt)
-
-
 def test_extension_native_copy_without_external_or_manual_io():
-    temp_dir, copy_path = make_copy()
+    """The extension copy runs natively with no external engine and no manual IO.
+
+    The packaging normally injects a `_start_external` stub into
+    operators/run.py; this test deliberately omits it so the run only works if
+    the operator inherits `_start_external`/`_cleanup_bridge` from
+    NativePipelineMixin and `_release_timer`/`_release_busy`/`_end_progress`
+    from BatchQueueMixin.
+    """
+    temp_dir, copy_path = make_native_copy()
     module = None
     cube = None
     try:
-        _strip_extension_native_files(copy_path)
-        assert not os.path.exists(os.path.join(copy_path, "operators", "external.py")), (
-            "operators/external.py ancora presente nella copia extension")
+        assert not external_files(copy_path), (
+            "La copia contiene ancora moduli esterni: "
+            + repr(external_files(copy_path)))
+        assert not os.path.exists(
+            os.path.join(copy_path, "operators", "external.py")), (
+            "operators/external.py e' ancora presente nella copia nativa")
         assert not os.path.exists(os.path.join(copy_path, "manual_io.py")), (
-            "manual_io.py ancora presente nella copia extension")
+            "manual_io.py e' ancora presente nella copia nativa")
 
         sys.path.insert(0, temp_dir)
         module = importlib.import_module(COPY_NAME)
-        assert importlib.util.find_spec(COPY_NAME + ".operators.external") is None, (
-            "operators.external ancora importabile nella copia extension")
-        assert importlib.util.find_spec(COPY_NAME + ".manual_io") is None, (
-            "manual_io ancora importabile nella copia extension")
+        assert os.path.abspath(module.__file__).startswith(copy_path + os.sep), (
+            "Importata una copia diversa da quella temporanea: "
+            + module.__file__)
+        capabilities = importlib.import_module(COPY_NAME + ".capabilities")
+        assert capabilities.EXTERNAL_ENGINE_ENABLED is False, (
+            "La copia non e' l'edizione nativa: EXTERNAL_ENGINE_ENABLED deve "
+            "essere False")
+
+        for dotted in ("operators.external", "manual_io"):
+            assert importlib.util.find_spec(COPY_NAME + "." + dotted) is None, (
+                "Modulo rimosso ancora importabile dalla copia: " + dotted)
+        for name in EXCLUDED:
+            assert importlib.util.find_spec(
+                COPY_NAME + "." + name[:-3]) is None, (
+                "Il modulo esterno e' ancora importabile dalla copia: " + name)
+
+        run_mod = importlib.import_module(COPY_NAME + ".operators.run")
+        batch_mod = importlib.import_module(COPY_NAME + ".operators.batch")
+        native_mod = importlib.import_module(COPY_NAME + ".operators.native")
+        run_cls = run_mod.IntelligentUV_OT_Run
+
+        # No stub was injected: these methods must come from the mixins.
+        assert issubclass(run_cls, batch_mod.BatchQueueMixin), (
+            "Run non eredita BatchQueueMixin nella copia nativa")
+        assert issubclass(run_cls, native_mod.NativePipelineMixin), (
+            "Run non eredita NativePipelineMixin nella copia nativa")
+        for name in ("_start_external", "_cleanup_bridge"):
+            assert getattr(run_cls, name) is getattr(
+                native_mod.NativePipelineMixin, name), (
+                name + " non viene da NativePipelineMixin: lo stub iniettato "
+                "dalla build nasconderebbe un mixin mancante")
+        for name in ("_release_timer", "_release_busy", "_end_progress"):
+            assert getattr(run_cls, name) is getattr(
+                batch_mod.BatchQueueMixin, name), (
+                name + " non viene da BatchQueueMixin")
 
         module.register()
+        assert hasattr(bpy.types.Scene, "intelligent_uv_settings"), (
+            "register() non ha agganciato intelligent_uv_settings alla Scene")
+        assert rna_identifier(module.VIEW3D_PT_IntelligentUV) == (
+            "VIEW3D_PT_intelligent_uv"), (
+            "Il pannello non e' registrato con il suo identificatore RNA")
+        for cls in module.CLASSES:
+            assert rna_identifier(cls), "Classe non registrata: " + cls.__name__
 
         for obj in list(bpy.context.scene.objects):
             obj.select_set(False)
@@ -300,23 +426,32 @@ def test_extension_native_copy_without_external_or_manual_io():
         cube = bpy.context.view_layer.objects.active
         assert cube is not None and cube.type == 'MESH', "Cubo di prova non creato"
 
-        module.IntelligentUV_OT_Run._busy = False
+        settings = bpy.context.scene.intelligent_uv_settings
+        settings.use_rizomuv = True
+        settings.rizomuv_path = bpy.app.binary_path
+        assert os.path.isfile(settings.rizomuv_path), (
+            "Serve un percorso esistente per provare che il motore non parte")
+
+        run_cls._busy = False
         result = bpy.ops.intelligent_uv.run()
         assert result == {'FINISHED'}, (
-            "run() senza operators/external.py fallito: " + repr(result))
-        assert cube.data.uv_layers.get("SmartUV") is not None, (
-            "run() senza operators/external.py non ha creato SmartUV")
-        assert module.IntelligentUV_OT_Run._busy is False, (
-            "Flag _busy rimasto True dopo run() senza operators/external.py")
+            "use_rizomuv=True non ha chiuso il percorso nativo: " + repr(result))
+        assert run_cls._busy is False, (
+            "Il flag busy di Run e' rimasto alzato dopo il percorso nativo")
 
-        prev_res = bpy.ops.intelligent_uv.preview()
-        assert prev_res == {'FINISHED'}, (
-            "preview() senza operators/external.py fallito: " + repr(prev_res))
-        disc_res = bpy.ops.intelligent_uv.discard_preview()
-        assert disc_res == {'FINISHED'}, (
-            "discard_preview() senza operators/external.py fallito: " + repr(disc_res))
+        assert cube.data.uv_layers.get("SmartUV") is not None, (
+            "Il percorso nativo non ha scritto il layer UV SmartUV")
+
+        result = bpy.ops.intelligent_uv.preview()
+        assert result == {'FINISHED'}, (
+            "preview() non ha chiuso in FINISHED: " + repr(result))
+        result = bpy.ops.intelligent_uv.discard_preview()
+        assert result == {'FINISHED'}, (
+            "discard_preview() non ha chiuso in FINISHED: " + repr(result))
 
         module.unregister()
+        assert not hasattr(bpy.types.Scene, "intelligent_uv_settings"), (
+            "unregister() ha lasciato intelligent_uv_settings sulla Scene")
         module = None
     finally:
         if cube is not None:
@@ -326,6 +461,8 @@ def test_extension_native_copy_without_external_or_manual_io():
             try:
                 module.unregister()
             except Exception:
+                # A: a half registration is already being torn down and this
+                # path only runs when an assertion above already failed.
                 pass
         purge_package(COPY_NAME)
         if temp_dir in sys.path:
