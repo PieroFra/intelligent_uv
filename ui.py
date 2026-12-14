@@ -22,6 +22,8 @@ from .operators import (
     IntelligentUV_OT_ResetState,
     IntelligentUV_OT_MarkSeams,
     IntelligentUV_OT_Run,
+    IntelligentUV_OT_ToggleChecker,
+    IntelligentUV_OT_ToggleStretchMap,
 )
 from .manual_io import (
     IntelligentUV_OT_ExportFBX,
@@ -314,19 +316,23 @@ class VIEW3D_PT_IntelligentUV(bpy.types.Panel):
         if summary and summary.get("object"):
             box_last = layout.box()
             ov = int(summary.get("overlaps", 0) or 0)
+            flipped = int(summary.get("flipped", 0) or 0)
             cov = summary.get("coverage")
             tiles = int(summary.get("tiles", 1) or 1)
             cov_txt = f"{cov * 100.0:.1f}%" if cov is not None else "n/a"
             if tiles > 1 and cov is not None:
                 cov_txt += f" ({tiles} tiles)"
-            icon_last = 'ERROR' if ov > 0 else 'CHECKMARK'
+            icon_last = 'ERROR' if (ov > 0 or flipped > 0) else 'CHECKMARK'
             box_last.label(
                 text=f"Last: {summary['object']} [{summary.get('uv_layer', 'SmartUV')}]",
                 icon=icon_last,
             )
-            box_last.label(
-                text=f"{summary.get('islands', 0)} islands · {cov_txt} fill · {ov} overlaps"
+            last_line = (
+                f"{summary.get('islands', 0)} islands · {cov_txt} fill · {ov} overlaps"
             )
+            if flipped > 0:
+                last_line += f" · {flipped} flipped"
+            box_last.label(text=last_line)
 
         if IntelligentUV_OT_Run._busy:
             warn = layout.row()
@@ -353,6 +359,11 @@ class VIEW3D_PT_IntelligentUV(bpy.types.Panel):
             sub.prop(settings, "vsa_max_angle_deviation", text="Detail")
         else:
             col.prop(settings, "curvature_threshold", text="Detail")
+
+        col.prop(settings, "unwrap_method", text="Unwrap")
+        if settings.unwrap_method in {'AUTO', 'MINIMUM_STRETCH'}:
+            col.prop(settings, "unwrap_no_flip")
+            col.prop(settings, "slim_iterations", text="SLIM Steps")
 
         col.prop(settings, "process_selected", text="All Selected Objects")
 
@@ -458,11 +469,16 @@ class VIEW3D_PT_IntelligentUV(bpy.types.Panel):
         # default to True, so without a field there is no way to turn them off.
         col.prop(settings, "distortion_relief_cuts", text="Relief Cuts")
         col.prop(settings, "straighten_quad_strips", text="Straighten Strips")
+        col.prop(settings, "use_subsurf_data")
         col.prop(settings, "texture_sets")
         col.prop(settings, "use_udim")
         if settings.use_udim:
             col.prop(settings, "udim_max_tiles", text="Max Tiles")
         col.prop(settings, "orient_islands")
+        if settings.orient_islands:
+            col.prop(settings, "orient_mode", text="Orient To")
+        col.prop(settings, "pack_rotation_mode", text="Pack Rotate")
+        col.prop(settings, "respect_pinned_uvs")
         col.prop(settings, "stack_duplicates")
         col.prop(settings, "normalize_texel_density")
         col.prop(settings, "auto_island_margin")
@@ -522,6 +538,17 @@ class VIEW3D_PT_IntelligentUV(bpy.types.Panel):
         col.operator(IntelligentUV_OT_MarkSeams.bl_idname, icon='EDGESEL')
         col.prop(settings, "mark_bevel_debug")
         col.operator(IntelligentUV_OT_Diagnose.bl_idname, icon='CONSOLE')
+
+        row_qa = col.row(align=True)
+        row_qa.operator(
+            IntelligentUV_OT_ToggleChecker.bl_idname,
+            text="Checker", icon='TEXTURE',
+        )
+        row_qa.operator(
+            IntelligentUV_OT_ToggleStretchMap.bl_idname,
+            text="Stretch Map", icon='MOD_UVPROJECT',
+        )
+        col.prop(settings, "checker_pattern", text="Checker Grid")
 
         col.separator()
         col.prop(settings, "use_rizomuv")

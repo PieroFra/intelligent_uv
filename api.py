@@ -61,6 +61,9 @@ def default_settings():
         udim_max_tiles=20,
         texture_sets=False,
         orient_islands=True,
+        orient_mode='MIN_AREA',
+        pack_rotation_mode='ANY',
+        respect_pinned_uvs=True,
         stack_duplicates=False,
         normalize_texel_density=True,
         uv_layer_name="SmartUV",
@@ -76,6 +79,11 @@ def default_settings():
         run_preflight=True,
         stop_on_blockers=True,
         seam_method='VSA',
+        unwrap_method='AUTO',
+        unwrap_no_flip=True,
+        slim_iterations=10,
+        use_subsurf_data=False,
+        checker_pattern='COLOR_GRID',
         auto_parameters=True,
         vsa_max_angle_deviation=25.0,
         vsa_area_weighted=True,
@@ -606,6 +614,127 @@ def analyze_islands(state, native=True, report=None):
     return island_analysis
 
 
+class _UnwrapSettingsOverride:
+    """
+    Settings shim for a targeted unwrap: forces `unwrap_method` and
+    `unwrap_no_flip`, delegates every other attribute to the real settings.
+    """
+
+    __slots__ = ("_base", "_method", "_no_flip")
+
+    def __init__(self, base, method, no_flip):
+        self._base = base
+        self._method = method
+        self._no_flip = no_flip
+
+    def __getattr__(self, name):
+        if name == "unwrap_method":
+            return self._method
+        if name == "unwrap_no_flip":
+            return self._no_flip
+        return getattr(self._base, name)
+
+
+def _island_uv_backup(mesh, uv_layer, faces):
+    """Copies the loop UVs of the given faces, for a targeted rollback."""
+    entries = []
+    try:
+        polygons = mesh.polygons
+        data = uv_layer.data
+        for fidx in faces:
+            if not (0 <= fidx < len(polygons)):
+                continue
+            for li in polygons[fidx].loop_indices:
+                entries.append((int(li), tuple(data[li].uv)))
+    except Exception:
+        return []
+    return entries
+
+
+def _island_uv_restore(uv_layer, entries):
+    """Writes back a backup made by `_island_uv_backup`. True on success."""
+    if not entries:
+        return False
+    try:
+        data = uv_layer.data
+        for li, (u, v) in entries:
+            data[li].uv = (u, v)
+        return True
+    except Exception:
+        return False
+
+
+def _reunwrap_island(obj, faces, settings, method, no_flip, margin, uv_name):
+    """
+    Re-unwraps only the given faces with the requested solver.
+
+    Selects the island's faces, makes sure the target UV layer exists and is
+    active, then runs the unwrap solver with its cascading fallbacks — a
+    Blender build without the requested method (or without `no_flip`) degrades
+    to the previous tier instead of failing. Returns True when a solver ran.
+    """
+    mesh = getattr(obj, "data", None)
+    if mesh is None:
+        return False
+
+    prev_mode = getattr(obj, "mode", 'OBJECT') or 'OBJECT'
+    prev_active = getattr(bpy.context.view_layer.objects, "active", None)
+    try:
+        bpy.context.view_layer.objects.active = obj
+        if hasattr(obj, "select_set"):
+            obj.select_set(True)
+    except Exception:
+        pass
+
+    try:
+        if prev_mode != 'OBJECT':
+            try:
+                with bpy.context.temp_override(object=obj, active_object=obj):
+                    bpy.ops.object.mode_set(mode='OBJECT')
+            except Exception:
+                return False
+
+        try:
+            MinimalUVExecutor.ensure_uv_layer(mesh, uv_name)
+        except Exception:
+            return False
+
+        polygons = mesh.polygons
+        try:
+            for poly in polygons:
+                poly.select = False
+            selected = False
+            for fidx in faces:
+                if 0 <= fidx < len(polygons):
+                    polygons[fidx].select = True
+                    selected = True
+            if not selected:
+                return False
+        except Exception:
+            return False
+
+        solver_settings = _UnwrapSettingsOverride(settings, method, no_flip)
+        try:
+            with MinimalUVExecutor._edit_mode(obj):
+                with bpy.context.temp_override(object=obj, active_object=obj):
+                    MinimalUVExecutor.run_unwrap_solver(obj, solver_settings, margin)
+        except Exception:
+            return False
+        return True
+    finally:
+        if prev_mode != 'OBJECT':
+            try:
+                with bpy.context.temp_override(object=obj, active_object=obj):
+                    bpy.ops.object.mode_set(mode=prev_mode)
+            except Exception:
+                pass
+        if prev_active is not None and prev_active is not obj:
+            try:
+                bpy.context.view_layer.objects.active = prev_active
+            except Exception:
+                pass
+
+
 def run_relief_cuts(obj, state, report=None):
     """One round of distortion-guided relief cuts on the worst islands."""
     settings = state["settings"]
@@ -643,7 +772,11 @@ def run_relief_cuts(obj, state, report=None):
             return None
         if not (result.ok or getattr(result, "partial", False)):
             return None
-        return result.density_deviation, result.angle_error_mean
+        return (
+            result.density_deviation,
+            result.angle_error_mean,
+            int(getattr(result, "flipped_faces", 0) or 0),
+        )
 
     island_analysis = analyze_islands(state, native=True, report=report)
     if island_analysis is None or not island_analysis.ok:
@@ -672,14 +805,45 @@ def run_relief_cuts(obj, state, report=None):
             metrics["angle_error_mean"] / 20.0,
             metrics["spread"] / 2.5,
         )
-        candidates.append((score, record.get("id", -1), faces))
+        # An island with flipped faces is repaired first: a mirrored face is
+        # a hard defect, plain stretch is a soft one.
+        flipped_count = int(metrics.get("flipped", 0) or 0)
+        if flipped_count:
+            score += 10.0 + flipped_count / max(1, len(faces))
+        candidates.append((score, record.get("id", -1), faces, flipped_count))
 
     candidates.sort(key=lambda item: item[0], reverse=True)
 
     kept = 0
     seams_tried = 0
 
-    for _score, _island_id, faces in candidates[:3]:
+    def _repair_accepted(after, island_flipped):
+        """
+        Rollback guard for one repair attempt.
+
+        A repair is kept only when the layout strictly improves. An island
+        that had flipped faces must see its fold strictly recede; whatever
+        the case, the rest of the layout must not get measurably worse.
+        """
+        nonlocal baseline
+        density_before, angle_before, _ = baseline
+        density_after, angle_after, flipped_after = after
+        degraded = (
+            density_after > density_before * 1.1
+            or angle_after > angle_before * 1.1
+        )
+        if island_flipped > 0:
+            accepted = flipped_after < island_flipped and not degraded
+        else:
+            accepted = (
+                density_after < density_before
+                or angle_after < angle_before
+            ) and not degraded
+        if accepted:
+            baseline = after
+        return accepted
+
+    for _score, _island_id, faces, island_flipped in candidates[:3]:
         backup = list(is_seam)
 
         # Re-fetch the UV layer each iteration: _mark() / _unwrap() switch
@@ -688,6 +852,35 @@ def run_relief_cuts(obj, state, report=None):
         uv_layer = _layer()
         if uv_layer is None:
             break
+
+        # Attempt 1 — a flipped island first gets a local re-unwrap of just
+        # its own faces with the no-flip solver, without touching any seam.
+        # No-flip asks the solver to keep the winding; on builds where the
+        # method or keyword does not exist the executor cascades down to
+        # Angle Based on its own. Rolled back onto the island's own UVs
+        # when the fold does not strictly recede.
+        if island_flipped > 0:
+            island_backup = _island_uv_backup(obj.data, uv_layer, faces)
+            rewrapped = False
+            if island_backup:
+                rewrapped = _reunwrap_island(
+                    obj, faces, settings,
+                    method='MINIMUM_STRETCH', no_flip=True,
+                    margin=margin_result.margin_uv,
+                    uv_name=target_uv_name,
+                )
+            if rewrapped:
+                after = _measure()
+                if after is not None and _repair_accepted(after, island_flipped):
+                    kept += 1
+                    continue
+                # Re-fetch the layer before restoring: the targeted unwrap
+                # switched Edit/Object modes, which reallocates CustomData
+                # buffers and leaves the earlier reference dangling.
+                uv_layer = _layer()
+                if uv_layer is None:
+                    break
+                _island_uv_restore(uv_layer, island_backup)
 
         try:
             added = recovery.relief_cut_island(
@@ -725,21 +918,9 @@ def run_relief_cuts(obj, state, report=None):
             continue
 
         after = _measure()
-        if after is not None:
-            density_before, angle_before = baseline
-            density_after, angle_after = after
-            improved = (
-                density_after < density_before
-                or angle_after < angle_before
-            )
-            degraded = (
-                density_after > density_before * 1.1
-                or angle_after > angle_before * 1.1
-            )
-            if improved and not degraded:
-                kept += 1
-                baseline = after
-                continue
+        if after is not None and _repair_accepted(after, island_flipped):
+            kept += 1
+            continue
 
         is_seam[:] = backup
         _mark(is_seam)
@@ -800,6 +981,7 @@ def build_final_report(state, report=None):
                 "angle_error_mean": float(distortion.angle_error_mean),
                 "angle_error_max": float(distortion.angle_error_max),
                 "nonfinite_faces": int(distortion.nonfinite_faces),
+                "flipped_faces": int(getattr(distortion, "flipped_faces", 0) or 0),
                 "ok": bool(distortion.ok),
                 "partial": bool(getattr(distortion, "partial", False)),
             }
@@ -987,14 +1169,20 @@ def build_final_report(state, report=None):
     else:
         final_islands = int(seam_plan.region_count or 0)
     real_ov = int((overlap_summary or {}).get("real", 0) or 0)
+    flipped_val = int((distortion_dict or {}).get("flipped_faces", 0) or 0)
+    exec_info = state.get("execution_info") or {}
     set_last_run_summary({
         "object": str(getattr(obj, "name", "") or ""),
         "uv_layer": _resolved_target_layer(state),
         "islands": final_islands,
         "seams": len(seam_plan.seam_edges),
+        "unwrap_method_used": str(
+            exec_info.get("unwrap_method_used", "") or ""
+        ),
         "coverage": float(cov_val) if cov_val is not None else None,
         "tiles": tiles_val,
         "overlaps": real_ov,
+        "flipped": flipped_val,
     })
 
 
@@ -1184,6 +1372,10 @@ def run_native_pipeline(
                 orientation.orient_islands(
                     obj.data, uv_layer, island_analysis,
                     report=report,
+                    mode=str(
+                        getattr(settings, "orient_mode", "MIN_AREA") or "MIN_AREA"
+                    ),
+                    world_matrix=getattr(obj, "matrix_world", None),
                 )
             except Exception as exc:
                 _emit(report, "WARNING", f"Island orientation failed: {exc}")
@@ -1262,6 +1454,12 @@ def run_native_pipeline(
             margin_result.margin_uv,
             preserve_scale=preserve,
             uv_layer_name=target_layer,
+            pack_rotation_mode=str(
+                getattr(settings, "pack_rotation_mode", "ANY") or "ANY"
+            ),
+            respect_pinned_uvs=bool(
+                getattr(settings, "respect_pinned_uvs", True)
+            ),
         )
 
     if pack_msg:
@@ -1341,6 +1539,7 @@ def run_pipeline(obj, settings=None, context=None, report=None, global_density=N
             "object": obj_name,
             "uv_layer": uv_layer_name,
             "method": method,
+            "unwrap_method_used": "",
             "faces": int(faces),
             "seams": 0,
             "islands": 0,
@@ -1458,6 +1657,7 @@ def run_pipeline(obj, settings=None, context=None, report=None, global_density=N
                 "object": obj_name,
                 "uv_layer": str(state.get("target_uv_layer") or uv_layer_name),
                 "method": "dry_run",
+                "unwrap_method_used": "",
                 "faces": int(state["mesh_analysis"].face_count),
                 "seams": int(seam_count),
                 "islands": int(seam_plan.region_count or 0),
@@ -1520,6 +1720,7 @@ def run_pipeline(obj, settings=None, context=None, report=None, global_density=N
             "object": obj_name,
             "uv_layer": resolved_uv_layer,
             "method": str(exec_info.get("method", "unwrap" if ok else "blocked")),
+            "unwrap_method_used": str(exec_info.get("unwrap_method_used", "") or ""),
             "faces": int(state["mesh_analysis"].face_count),
             "seams": int(seam_count),
             "islands": island_count,

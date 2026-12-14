@@ -20,9 +20,16 @@ L-shaped or crescent island sends it off by tens of degrees.
 
 Rotation happens around the island's own centroid, so nothing moves out of the
 region it occupied; the packer decides placement afterwards as it always did.
+
+A second mode serves layouts that need a semantic direction rather than the
+smallest rectangle: World Z-Up rotates each island so World +Z (gravity up)
+reads as UV +V, for wood grain, archviz, and props whose vertical must survive
+texturing. It pairs with a pack rotation mode that cannot undo the alignment.
 """
 
 import math
+
+from mathutils import Vector
 
 from .utils import loop_uv, polygon_loop_range, set_loop_uv
 
@@ -127,18 +134,303 @@ def min_area_angle(points):
     return best_angle, original, best_area
 
 
-def orient_islands(mesh, uv_layer, island_analysis, min_gain=0.02,
-                   report=None):
+def _face_loop_uvs(mesh, uv_layer, face):
     """
-    Rotates every island to its minimum-area angle.
+    Yields (vertex_position, (u, v)) for each loop of `face`.
+
+    Accepts both a bpy mesh polygon (vertex_index into mesh.vertices, UV in
+    uv_layer.data) and a bmesh face (loop.vert, UV in uv_layer[loop]), so the
+    same routine serves the pipeline and interactive bmesh tooling.
+    """
+    if hasattr(face, "loops") and not hasattr(face, "loop_indices"):
+        for loop in face.loops:
+            uv = uv_layer[loop].uv
+            yield loop.vert.co.copy(), (float(uv[0]), float(uv[1]))
+        return
+
+    data = getattr(uv_layer, "data", None)
+    vertices = getattr(mesh, "vertices", None)
+    if data is None or vertices is None:
+        return
+    for li in face.loop_indices:
+        uv = data[li].uv
+        loop = mesh.loops[li]
+        vertex = vertices[loop.vertex_index]
+        yield vertex.co.copy(), (float(uv[0]), float(uv[1]))
+
+
+def _face_area(face):
+    """Area of a bpy polygon or a bmesh face, 0.0 when unavailable."""
+    try:
+        if hasattr(face, "calc_area"):
+            return float(face.calc_area())
+        return float(face.area)
+    except (AttributeError, TypeError, ValueError):
+        return 0.0
+
+
+def world_up_angle(mesh_or_bm, uv_layer, face_indices, world_matrix=None):
+    """
+    The rotation that brings World +Z upright to UV +V across an island.
+
+    World +Z is projected onto each face's tangent plane and mapped into UV
+    space through the face's own 3D-to-UV Jacobian (two non-collinear edges of
+    the face define it). The per-face UV directions are averaged with 3D face
+    area as the weight, so big faces speak louder than slivers.
+
+    Returns the angle (radians) to rotate the island's UVs BY so that the
+    projected World +Z ends up along UV +V. Horizontal faces (normal parallel
+    to +Z) and degenerate triangles contribute nothing; an island with no
+    usable contribution at all returns 0.0.
+    """
+    if uv_layer is None or face_indices is None:
+        return 0.0
+
+    up = Vector((0.0, 0.0, 1.0))
+    m3 = None
+    if world_matrix is not None:
+        try:
+            m3 = world_matrix.to_3x3()
+        except (AttributeError, TypeError, ValueError):
+            m3 = None
+
+    faces = getattr(mesh_or_bm, "faces", None)
+    if faces is None:
+        faces = getattr(mesh_or_bm, "polygons", None)
+    if faces is None:
+        return 0.0
+
+    def face_at(index):
+        try:
+            return faces[index]
+        except (KeyError, IndexError, TypeError):
+            return None
+
+    sum_x = 0.0
+    sum_y = 0.0
+    weight = 0.0
+
+    for fidx in face_indices:
+        face = face_at(fidx)
+        if face is None:
+            continue
+
+        area = _face_area(face)
+        if area <= 1e-12:
+            continue
+
+        samples = list(_face_loop_uvs(mesh_or_bm, uv_layer, face))
+        if len(samples) < 3:
+            continue
+
+        origin, _uv0 = samples[0]
+
+        # First pair of edges from the origin that is not collinear: the two
+        # sides of the 3D->UV Jacobian in world space (so rotation and
+        # non-uniform scale are accounted for accurately).
+        basis = None
+        for i in range(1, len(samples) - 1):
+            e1 = samples[i][0] - origin
+            if m3 is not None:
+                e1 = m3 @ e1
+            if e1.length <= 1e-12:
+                continue
+            for j in range(i + 1, len(samples)):
+                e2 = samples[j][0] - origin
+                if m3 is not None:
+                    e2 = m3 @ e2
+                if e2.length <= 1e-12:
+                    continue
+                cross = e1.cross(e2)
+                if cross.length <= 1e-12:
+                    continue
+                duv1 = (
+                    samples[i][1][0] - samples[0][1][0],
+                    samples[i][1][1] - samples[0][1][1],
+                )
+                duv2 = (
+                    samples[j][1][0] - samples[0][1][0],
+                    samples[j][1][1] - samples[0][1][1],
+                )
+                det = duv1[0] * duv2[1] - duv1[1] * duv2[0]
+                if abs(det) <= 1e-12:
+                    continue
+                basis = (e1, e2, cross.normalized(), duv1, duv2)
+                break
+            if basis is not None:
+                break
+
+        if basis is None:
+            continue
+
+        e1, e2, normal, duv1, duv2 = basis
+
+        # World +Z flattened onto the world-space face plane; a horizontal
+        # face has no in-plane component and says nothing about which way is up.
+        projected = up - normal * up.dot(normal)
+        if projected.length <= 1e-9:
+            continue
+
+        # Solve projected = s*e1 + t*e2 in the face plane (normal equations;
+        # the projection is in-plane, so the least-squares residual is zero).
+        g11 = e1.dot(e1)
+        g12 = e1.dot(e2)
+        g22 = e2.dot(e2)
+        det = g11 * g22 - g12 * g12
+        if abs(det) <= 1e-20:
+            continue
+        r1 = e1.dot(projected)
+        r2 = e2.dot(projected)
+        s = (g22 * r1 - g12 * r2) / det
+        t = (g11 * r2 - g12 * r1) / det
+
+        # A 3D direction s*e1 + t*e2 corresponds to the UV direction
+        # s*duv1 + t*duv2, because e1/e2 map to duv1/duv2 exactly.
+        dir_x = s * duv1[0] + t * duv2[0]
+        dir_y = s * duv1[1] + t * duv2[1]
+
+        sum_x += dir_x * area
+        sum_y += dir_y * area
+        weight += area
+
+    if weight <= 1e-12:
+        return 0.0
+
+    avg_x = sum_x / weight
+    avg_y = sum_y / weight
+    if math.hypot(avg_x, avg_y) <= 1e-9:
+        return 0.0
+
+    # Rotating by atan2(x, y) maps the direction (x, y) onto +V: the same
+    # convention min_area_angle uses (the returned angle is what to rotate BY).
+    return math.atan2(avg_x, avg_y)
+
+
+def _island_loops_and_points(mesh, uv_layer, faces):
+    """Collects the loop indices and UV points of an island's faces."""
+    polygons = mesh.polygons
+    loop_count = len(mesh.loops)
+
+    loops = []
+    points = []
+
+    for fidx in faces:
+        if not (0 <= fidx < len(polygons)):
+            continue
+        start, end = polygon_loop_range(polygons[fidx])
+        for i in range(start, min(end, loop_count)):
+            uv = loop_uv(uv_layer, i)
+            if uv is not None:
+                loops.append(i)
+                points.append(uv)
+
+    return loops, points
+
+
+def _rotate_island(uv_layer, loops, points, angle, cx, cy):
+    """Rotates an island's UVs by `angle` around (cx, cy), in place."""
+    cos_a, sin_a = math.cos(angle), math.sin(angle)
+
+    for loop_index, (px, py) in zip(loops, points):
+        ox, oy = px - cx, py - cy
+        set_loop_uv(
+            uv_layer,
+            loop_index,
+            cx + ox * cos_a - oy * sin_a,
+            cy + ox * sin_a + oy * cos_a,
+        )
+
+
+def _bbox_area(points):
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    return (max(xs) - min(xs)) * (max(ys) - min(ys))
+
+
+def _centroid(points):
+    n = len(points)
+    return (
+        sum(p[0] for p in points) / n,
+        sum(p[1] for p in points) / n,
+    )
+
+
+def _orient_islands_world_up(mesh, uv_layer, island_analysis, report,
+                             world_matrix):
+    """Rotates every island so World +Z reads as UV +V. Returns OrientResult."""
+    result = OrientResult()
+    islands = getattr(island_analysis, "islands", None) or []
+
+    for record in islands:
+        faces = record.get("faces", [])
+        if not faces:
+            continue
+
+        loops, points = _island_loops_and_points(mesh, uv_layer, faces)
+        if len(points) < 3:
+            continue
+
+        result.islands += 1
+
+        before = _bbox_area(points)
+        result.area_before += before
+
+        angle = world_up_angle(mesh, uv_layer, faces, world_matrix)
+        if angle == 0.0:
+            result.area_after += before
+            continue
+
+        cx, cy = _centroid(points)
+        rotated = [
+            (
+                cx + (px - cx) * math.cos(angle) - (py - cy) * math.sin(angle),
+                cy + (px - cx) * math.sin(angle) + (py - cy) * math.cos(angle),
+            )
+            for px, py in points
+        ]
+        after = _bbox_area(rotated)
+
+        _rotate_island(uv_layer, loops, points, angle, cx, cy)
+
+        result.area_after += after
+        result.rotated += 1
+
+    if report and result.rotated:
+        report(
+            "INFO",
+            f"Aligned {result.rotated} of {result.islands} islands to "
+            "World +Z (gravity up in UV space)."
+        )
+
+    return result
+
+
+def orient_islands(mesh, uv_layer, island_analysis, min_gain=0.02,
+                   report=None, mode='MIN_AREA', world_matrix=None):
+    """
+    Rotates every island to its orientation mode's target angle.
+
+    'MIN_AREA' (default) turns each island to the angle at which it occupies
+    the least rectangle; 'WORLD_Z_UP' turns each island so World +Z reads as
+    UV +V; 'NONE' leaves the unwrapped orientation untouched.
 
     `min_gain` is the fraction of bounding area that must be saved before an
     island is touched. Rotating for a one percent gain costs the same float
     error as rotating for a fifty percent one, and on an island already close
-    to aligned it is pure noise.
+    to aligned it is pure noise. It applies to 'MIN_AREA' only: the World Z-Up
+    alignment is a semantic request, not an area optimization, so it rotates
+    whenever there is a measurable angle.
 
     Returns an OrientResult.
     """
+    if str(mode or 'MIN_AREA').upper() == 'NONE':
+        return OrientResult()
+
+    if str(mode or 'MIN_AREA').upper() == 'WORLD_Z_UP':
+        return _orient_islands_world_up(
+            mesh, uv_layer, island_analysis, report, world_matrix
+        )
+
     result = OrientResult()
     islands = getattr(island_analysis, "islands", None) or []
 
@@ -153,18 +445,7 @@ def orient_islands(mesh, uv_layer, island_analysis, min_gain=0.02,
         if not faces:
             continue
 
-        loops = []
-        points = []
-
-        for fidx in faces:
-            if not (0 <= fidx < len(polygons)):
-                continue
-            start, end = polygon_loop_range(polygons[fidx])
-            for i in range(start, min(end, loop_count)):
-                uv = loop_uv(uv_layer, i)
-                if uv is not None:
-                    loops.append(i)
-                    points.append(uv)
+        loops, points = _island_loops_and_points(mesh, uv_layer, faces)
 
         if len(points) < 3:
             continue

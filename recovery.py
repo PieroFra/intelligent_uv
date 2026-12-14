@@ -22,7 +22,7 @@ becomes a sheet that may still be too curved, and the second round sees a
 smaller problem than the first.
 """
 
-from .distortion import DistortionAnalyzer
+from .distortion import DistortionAnalyzer, _signed_area_2d
 from .utils import angle_between_degrees, loop_uv, polygon_loop_range
 
 
@@ -52,9 +52,15 @@ def island_stretch_metrics(mesh, uv_layer, mesh_analysis, faces,
     back to p90/p10 otherwise, so a single collapsed face cannot hide the
     stretch of the rest of the island behind an infinite ratio.
 
+    An island that carries faces with inverted UV winding (negative signed
+    shoelace area) is also triggered, whatever the other numbers say: a
+    mirrored face is a defect the other two metrics cannot see, because
+    reflection preserves interior angles and absolute area.
+
     Returns a dict with `triggered`, `angle_error_mean`, `ratio_min`,
-    `ratio_max`, `spread` and `face_density` (per-face density ratios used
-    for edge scoring), or None when the island cannot be measured.
+    `ratio_max`, `spread`, `face_density` (per-face density ratios used for
+    edge scoring), `flipped` (count) and `flipped_faces` (set of indices),
+    or None when the island cannot be measured.
     """
     polygons = getattr(mesh, "polygons", [])
     loop_count = len(getattr(mesh, "loops", []))
@@ -66,6 +72,7 @@ def island_stretch_metrics(mesh, uv_layer, mesh_analysis, faces,
 
     densities = {}
     angle_errors = []
+    flipped_set = set()
 
     for fidx in faces:
         if not (0 <= fidx < len(polygons)):
@@ -100,6 +107,11 @@ def island_stretch_metrics(mesh, uv_layer, mesh_analysis, faces,
         if uv_area <= 1e-14:
             continue
 
+        # Inverted winding: mirrored in UV space, but with area and corner
+        # angles preserved, so only the signed area reveals it.
+        if _signed_area_2d(uvs) < -1e-10:
+            flipped_set.add(fidx)
+
         densities[fidx] = uv_area / mesh_area
 
         if len(verts_3d) == len(uvs):
@@ -131,6 +143,7 @@ def island_stretch_metrics(mesh, uv_layer, mesh_analysis, faces,
     triggered = (
         angle_error_mean > float(angle_error_threshold)
         or spread > float(spread_threshold)
+        or bool(flipped_set)
     )
 
     return {
@@ -140,6 +153,8 @@ def island_stretch_metrics(mesh, uv_layer, mesh_analysis, faces,
         "ratio_max": ratio_max,
         "spread": spread,
         "face_density": densities,
+        "flipped": len(flipped_set),
+        "flipped_faces": flipped_set,
     }
 
 
@@ -174,6 +189,7 @@ def relief_cut_island(mesh, uv_layer, mesh_analysis, is_seam, faces,
         return []
 
     face_density = metrics["face_density"]
+    flipped_set = metrics.get("flipped_faces") or set()
     member = set(faces)
     mean_density = sum(face_density.values()) / len(face_density)
 
@@ -184,6 +200,11 @@ def relief_cut_island(mesh, uv_layer, mesh_analysis, is_seam, faces,
             if density is None:
                 continue
             worst = max(worst, abs(density / mean_density - 1.0))
+        # An edge touching a flipped face is the opening the solver needs to
+        # unfold the island: rank it above plain stretch so the cut starts
+        # at the fold rather than anywhere else.
+        if f1 in flipped_set or f2 in flipped_set:
+            worst += 10.0
         return worst
 
     interior = []

@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.0 - 2026-12-14
+
+**Added**
+
+- **SLIM (`MINIMUM_STRETCH`) Unwrap Solver** (`uv_executor.py`, `properties.py`, `presets.py`, `api.py`, `ui.py`): new `unwrap_method` (`AUTO`, `ANGLE_BASED`, `CONFORMAL`, `MINIMUM_STRETCH`), `unwrap_no_flip` (`True`), `slim_iterations` (`10`), and `use_subsurf_data` (`False`) controls; `"Organic"` preset uses `MINIMUM_STRETCH` with automatic cascading `try/except` fallback to `ANGLE_BASED` on Blender 4.2 LTS.
+- **1-Click Checker Material Toggle & Viewport Stretch Overlay** (`checker.py`, `operators/check.py`, `ui.py`): pure-`bpy` `COLOR_GRID` / `UV_GRID` checker matching `texture_resolution_mode` with exact JSON backup/restore of original material slots and per-polygon `material_index` (deduplicated across linked mesh datablocks), plus `IUV_Stretch_Map` corner color attribute toggle.
+- **Flipped UV / Intra-Island Self-Fold Detection & Auto-Repair** (`distortion.py`, `recovery.py`, `api.py`, `ui.py`): signed 2D shoelace winding check (`detect_flipped_faces`) reported in `DistortionResult` and Sidebar *Last Run Summary*; relief-cut recovery prioritizes flipped islands with local `no_flip=True` re-unwrap and rollback protection.
+- **World Z-Up / Gravity Align Orientation, Pack Rotation Mode & Respect Pinned UVs** (`orientation.py`, `uv_executor.py`, `properties.py`, `presets.py`, `api.py`, `ui.py`): `orient_mode` (`MIN_AREA`, `WORLD_Z_UP`, `NONE`) using a world-space 3D-to-UV Jacobian (accurate under rotation and non-uniform scale), `pack_rotation_mode` (`ANY`, `CARDINAL`, `AXIS_ALIGNED`, `NONE`), and `respect_pinned_uvs` (`pin=True, pin_method='LOCKED'` with 4.2 fallback).
+
+**Fixed**
+
+- `uv_executor.py`: `MinimalUVExecutor._edit_mode` activates `obj` on `view_layer` (restoring previous active in `finally`) and `execute_unwrap` steps out of Edit Mode before `ensure_uv_layer` so programmatic calls from Edit Mode or on non-active objects succeed cleanly.
+- `api.py`: `_reunwrap_island` re-fetches `uv_layer` after Edit/Object mode switches to prevent stale CustomData references and safely handles Edit Mode entry.
+
+**Tests**
+
+- Added 5 new suites: `tests/test_slim_unwrap.py` (11), `tests/test_checker.py` (6), `tests/test_flipped_uv.py` (5), `tests/test_orient_pack.py` (13), and `tests/test_v120_bug_hunt.py` (22).
+- Full regression: `323/323` checks pass across `57` suites on Blender `5.2.0 LTS`, UI probe `102` labels IT/EN `flagged=0` (`0` errors), and `G3_NATIVE OK`.
+
 ## 1.1.0 - 2026-12-12
 
 **Added**

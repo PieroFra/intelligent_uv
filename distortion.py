@@ -21,6 +21,77 @@ from .utils import (
 # 7c. DISTORTION ANALYZER — Output Quality Metrics
 # =============================================================================
 
+def _signed_area_2d(points):
+    """Signed shoelace area of a polygon given as 2D points (positive = CCW)."""
+    area2 = 0.0
+    n = len(points)
+    for i in range(n):
+        x1, y1 = points[i]
+        x2, y2 = points[(i + 1) % n]
+        area2 += x1 * y2 - x2 * y1
+    return area2 * 0.5
+
+
+def detect_flipped_faces(mesh, uv_layer):
+    """
+    Indices of faces whose UV winding is inverted in UV space.
+
+    A face is flipped when the signed shoelace area of its UV polygon is
+    negative (`< -1e-10`) while the 3D face has positive area: the solver or
+    a manual edit mirrored it. An island that was mirrored uniformly reports
+    every one of its faces here — that is the accurate count, and the caller
+    decides whether one repair pass fixes the whole island or only part of it.
+
+    Accepts either a mesh (RNA: `mesh.polygons`/`mesh.loops` plus an RNA UV
+    layer) or a bmesh (`mesh.faces` plus a bmesh UV layer). Returns face
+    indices in iteration order; unreadable or non-finite faces are skipped.
+    """
+    flipped = []
+    if mesh is None or uv_layer is None:
+        return flipped
+
+    is_bmesh = not hasattr(mesh, "polygons") and hasattr(mesh, "faces")
+
+    if is_bmesh:
+        for fidx, face in enumerate(mesh.faces):
+            try:
+                if face.calc_area() <= 1e-10:
+                    continue
+                pts = [tuple(loop[uv_layer].uv) for loop in face.loops]
+            except Exception:
+                continue
+            if len(pts) < 3:
+                continue
+            if not all(math.isfinite(u) and math.isfinite(v) for u, v in pts):
+                continue
+            if _signed_area_2d(pts) < -1e-10:
+                flipped.append(fidx)
+        return flipped
+
+    polygons = getattr(mesh, "polygons", [])
+    loop_count = len(getattr(mesh, "loops", []))
+
+    for fidx, poly in enumerate(polygons):
+        if poly.area <= 1e-10:
+            continue
+
+        start, end = polygon_loop_range(poly)
+        pts = []
+        for i in range(start, min(end, loop_count)):
+            uv = loop_uv(uv_layer, i)
+            if uv is not None:
+                pts.append(uv)
+
+        if len(pts) < 3:
+            continue
+        if not all(math.isfinite(u) and math.isfinite(v) for u, v in pts):
+            continue
+        if _signed_area_2d(pts) < -1e-10:
+            flipped.append(fidx)
+
+    return flipped
+
+
 class DistortionResult:
     """Quality metrics of a finished UV layout."""
 
@@ -47,6 +118,13 @@ class DistortionResult:
         # poison value used to turn the whole report into "spread 0.0%".
         self.nonfinite_faces = 0
         self.partial = False
+
+        # Faces whose UV polygon has inverted winding in UV space (negative
+        # signed shoelace area while the 3D face has positive area). An island
+        # mirrored as a whole reports every one of its faces here on purpose:
+        # the repair stage decides whether to re-unwrap or cut it.
+        self.flipped_faces = 0
+        self.flipped_face_indices = ()
 
     def summary(self):
         if not self.ok:
@@ -154,6 +232,7 @@ class DistortionAnalyzer:
         angle_errors = []
         max_angle_error = 0.0
         nonfinite_faces = 0
+        flipped_indices = []
 
         for fidx, poly in enumerate(polygons):
             mesh_area = face_areas[fidx] if fidx < len(face_areas) else 0.0
@@ -218,6 +297,11 @@ class DistortionAnalyzer:
                 result.degenerate_faces += 1
                 continue
 
+            # A negative signed area with a positive 3D area is an inverted
+            # face: the UV polygon winds the other way around.
+            if _signed_area_2d(uvs) < -1e-10:
+                flipped_indices.append(fidx)
+
             density = uv_area / mesh_area
             if not math.isfinite(density):
                 nonfinite_faces += 1
@@ -247,6 +331,15 @@ class DistortionAnalyzer:
                 f"{nonfinite_faces} face(s) carry non-finite UV or vertex data "
                 "and were excluded from every number below: no metric describes "
                 "them, and they will bake as garbage. Delete or rebuild them."
+            )
+
+        result.flipped_face_indices = tuple(flipped_indices)
+        result.flipped_faces = len(flipped_indices)
+        if flipped_indices:
+            result.warnings.append(
+                f"{len(flipped_indices)} face(s) have inverted UV winding "
+                "(flipped): textures read mirrored there. Re-unwrap or flip "
+                "the island."
             )
 
         if not densities:

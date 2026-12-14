@@ -40,6 +40,13 @@ PRESET_SUBDIR = os.path.join("presets", "intelligent_uv")
 PRESET_KEYS = (
     # Method and clustering
     "seam_method",
+    # Unwrap solver (module 1 v1.2.0): the executor resolves 'AUTO' from the
+    # mesh shading, and MINIMUM_STRETCH falls back to ANGLE_BASED on Blender
+    # 4.2, so every preset stays loadable on any supported version.
+    "unwrap_method",
+    "unwrap_no_flip",
+    "slim_iterations",
+    "use_subsurf_data",
     # Off by default in the presets: auto_parameters re-derives the clustering
     # numbers from the mesh at run time (operators/base.py), which would
     # overwrite the values the preset just set.
@@ -89,6 +96,11 @@ PRESET_KEYS = (
     "use_udim",
     "udim_max_tiles",
     "orient_islands",
+    # Module 4 v1.2.0: orientation mode and packing rotation discipline.
+    # Defaults keep the v1.1 behaviour (min-area orient, free pack rotation).
+    "orient_mode",
+    "pack_rotation_mode",
+    "respect_pinned_uvs",
     "stack_duplicates",
     "texture_resolution_mode",
     "custom_texture_resolution",
@@ -118,6 +130,9 @@ BUILTIN_PRESETS = {
         # own cluster, and a strong crease pull is worth it here because hard
         # surface models have real folds for a seam to disappear into.
         "seam_method": 'VSA',
+        # Panels are hard surface: the classic angle-based solver matches the
+        # flat, crease-cut islands the clustering produces.
+        "unwrap_method": 'ANGLE_BASED',
         # The numbers below are the tuning: deriving them again from the mesh
         # on the first run would replace them (20.0/1.5/4/6/4 became
         # 23.031/2.0/2/10/5 before this key was in the preset).
@@ -148,6 +163,12 @@ BUILTIN_PRESETS = {
         # A looser cluster with more refinement passes finds the broad regions,
         # and the crease pull is lowered because there are few folds to hide in.
         "seam_method": 'VSA',
+        # Organic shells benefit from the iterative SLIM solver: it evens out
+        # stretch inside the islands instead of stopping at a conformal
+        # solution. On Blender 4.2 the executor falls back to Angle Based.
+        "unwrap_method": 'MINIMUM_STRETCH',
+        "unwrap_no_flip": True,
+        "slim_iterations": 15,
         "auto_parameters": False,
         "vsa_max_angle_deviation": 38.0,
         "vsa_iterations": 10,
@@ -175,6 +196,9 @@ BUILTIN_PRESETS = {
         # island border costs padding, and padding is most of the texture at
         # this size. The target drives the count directly.
         "seam_method": 'VSA',
+        # Same reasoning as Hard Surface: quick conformal-ish solve, the SLIM
+        # iterations buy nothing on crease-cut panels.
+        "unwrap_method": 'ANGLE_BASED',
         "auto_parameters": False,
         "vsa_target_clusters": 40,
         "vsa_max_angle_deviation": 32.0,

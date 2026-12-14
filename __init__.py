@@ -45,6 +45,8 @@ from .operators import (
     IntelligentUV_OT_MarkSeams,
     IntelligentUV_OT_ResetState,
     IntelligentUV_OT_Run,
+    IntelligentUV_OT_ToggleChecker,
+    IntelligentUV_OT_ToggleStretchMap,
 )
 from .manual_io import MANUAL_IO_CLASSES
 from .presets import PRESET_CLASSES
@@ -54,7 +56,7 @@ from .ui import IntelligentUV_OT_ShowInfo, VIEW3D_PT_IntelligentUV
 bl_info = {
     "name": "Intelligent UV Mapping",
     "author": "Pierfrancesco Diodato",
-    "version": (1, 1, 0),
+    "version": (1, 2, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > Intelligent UV",
     "description": "Automatic workflow for intelligent UV mapping.",
@@ -69,6 +71,8 @@ CLASSES = (
     IntelligentUV_OT_ResetState,
     IntelligentUV_OT_MarkSeams,
     IntelligentUV_OT_Check,
+    IntelligentUV_OT_ToggleChecker,
+    IntelligentUV_OT_ToggleStretchMap,
     IntelligentUV_OT_Diagnose,
     IntelligentUV_OT_ShowInfo,
     VIEW3D_PT_IntelligentUV,

@@ -258,12 +258,27 @@ class MinimalUVExecutor:
     @staticmethod
     @contextmanager
     def _edit_mode(obj):
-        """Enters Edit Mode on obj, restores the previous mode on exit."""
+        """Enters Edit Mode on obj, restores the previous mode and active object on exit."""
         previous_mode = bpy.context.mode or 'OBJECT'
+        view_layer = getattr(bpy.context, "view_layer", None)
+        vl_objects = getattr(view_layer, "objects", None) if view_layer is not None else None
+        previous_active = getattr(vl_objects, "active", None) if vl_objects is not None else None
         switched = False
+        active_changed = False
 
         try:
-            if previous_mode != 'EDIT_MESH':
+            if vl_objects is not None and previous_active is not obj:
+                try:
+                    vl_objects.active = obj
+                    active_changed = True
+                except Exception:
+                    pass
+            try:
+                if hasattr(obj, "select_set"):
+                    obj.select_set(True)
+            except Exception:
+                pass
+            if getattr(obj, "mode", 'OBJECT') != 'EDIT':
                 with bpy.context.temp_override(object=obj, active_object=obj):
                     bpy.ops.object.mode_set(mode='EDIT')
                 switched = True
@@ -278,6 +293,11 @@ class MinimalUVExecutor:
                     # Best-effort restore inside a finally: this must stay broad,
                     # or a failure here would mask the exception being propagated.
                     print(f"[IUV_UV_EXECUTOR] Unable to restore Object Mode: {exc}")
+            if active_changed and vl_objects is not None and previous_active is not None:
+                try:
+                    vl_objects.active = previous_active
+                except Exception:
+                    pass
 
     @staticmethod
     def _select_all(obj):
@@ -435,6 +455,140 @@ class MinimalUVExecutor:
 
         return unsolved, total
 
+    @staticmethod
+    def _call_unwrap(**kwargs):
+        """
+        Single seam through which every `bpy.ops.uv.unwrap` call is routed.
+
+        Tests can replace this staticmethod to simulate a Blender build whose
+        unwrap signature rejects a keyword or a method; production code always
+        hits the real operator here.
+        """
+        return bpy.ops.uv.unwrap(**kwargs)
+
+    @staticmethod
+    def _is_organic_mesh(obj):
+        """
+        Deterministic organic/hard-surface classification for 'AUTO'.
+
+        A mesh counts as organic when at least half of its faces are smooth
+        shaded: characters and curved props are authored smooth, while panels
+        and boxes stay flat. Returns False whenever the mesh cannot be read,
+        so an unreadable mesh falls back to the classic Angle Based solver.
+        """
+        try:
+            mesh = getattr(obj, "data", None)
+            polygons = getattr(mesh, "polygons", None)
+            if not polygons:
+                return False
+            total = len(polygons)
+            smooth = sum(1 for poly in polygons if poly.use_smooth)
+            return total > 0 and (smooth * 2) >= total
+        except (AttributeError, TypeError, ReferenceError):
+            return False
+
+    @classmethod
+    def resolve_unwrap_method(cls, obj, settings):
+        """
+        Resolves the effective unwrap method from `settings.unwrap_method`.
+
+        'AUTO' picks 'MINIMUM_STRETCH' on organic meshes and 'ANGLE_BASED' on
+        hard-surface ones. Any unknown value resolves to 'ANGLE_BASED'.
+
+        Returns (method: str, resolved_from_auto: bool).
+        """
+        raw = str(
+            getattr(settings, "unwrap_method", "ANGLE_BASED") or "ANGLE_BASED"
+        )
+        if raw == 'AUTO':
+            organic = cls._is_organic_mesh(obj)
+            return ('MINIMUM_STRETCH' if organic else 'ANGLE_BASED'), True
+        if raw in ('ANGLE_BASED', 'CONFORMAL', 'MINIMUM_STRETCH'):
+            return raw, False
+        return 'ANGLE_BASED', False
+
+    @classmethod
+    def run_unwrap_solver(cls, obj, settings, margin):
+        """
+        Runs `bpy.ops.uv.unwrap` with cascading fallbacks across versions.
+
+        Attempt order for 'MINIMUM_STRETCH':
+          1. full signature (no_flip / iterations / use_subsurf_data, Blender 4.3+)
+          2. shed the SLIM-only keywords (margin + use_subsurf_data)
+          3. shed 'MINIMUM_STRETCH' itself (Blender 4.2: Angle Based)
+          4. minimal signature (method + margin only)
+        Other methods shed keywords the same way, without switching method.
+
+        Every attempt catches (TypeError, ValueError, RuntimeError): TypeError
+        means the signature rejects a keyword or method, ValueError an invalid
+        value, RuntimeError an operator-level failure — all three fall through
+        to the next tier instead of aborting the run.
+
+        Returns the unwrap method actually applied (never None).
+        Raises RuntimeError when every attempt failed.
+        """
+        method, _resolved_auto = cls.resolve_unwrap_method(obj, settings)
+
+        no_flip = bool(getattr(settings, "unwrap_no_flip", True))
+        try:
+            iterations = int(getattr(settings, "slim_iterations", 10))
+        except (TypeError, ValueError):
+            iterations = 10
+        iterations = max(1, min(100, iterations))
+        use_subsurf = bool(getattr(settings, "use_subsurf_data", False))
+
+        margin = max(0.0, min(0.5, float(margin)))
+
+        attempts = []
+        if method == 'MINIMUM_STRETCH':
+            attempts.append((
+                method,
+                dict(
+                    method=method, margin=margin, no_flip=no_flip,
+                    iterations=iterations, use_subsurf_data=use_subsurf,
+                ),
+            ))
+            attempts.append((
+                method,
+                dict(method=method, margin=margin, use_subsurf_data=use_subsurf),
+            ))
+            # Blender 4.2 has no SLIM solver: fall back to Angle Based.
+            attempts.append((
+                'ANGLE_BASED',
+                dict(method='ANGLE_BASED', margin=margin,
+                     use_subsurf_data=use_subsurf),
+            ))
+            attempts.append((
+                method,
+                dict(method=method, margin=margin),
+            ))
+        else:
+            attempts.append((
+                method,
+                dict(method=method, margin=margin, use_subsurf_data=use_subsurf),
+            ))
+            attempts.append((
+                method,
+                dict(method=method, margin=margin),
+            ))
+        # Last resort: the bare operator, whatever its signature is.
+        attempts.append(('ANGLE_BASED', {}))
+
+        last_error = None
+        for attempt_method, kwargs in attempts:
+            try:
+                cls._call_unwrap(**kwargs)
+                if attempt_method != method:
+                    print(
+                        "[IUV_UV_EXECUTOR] Unwrap method '"
+                        f"{method}' unavailable; used '{attempt_method}' instead."
+                    )
+                return attempt_method
+            except (TypeError, ValueError, RuntimeError) as exc:
+                last_error = exc
+
+        raise RuntimeError(f"Unwrap failed: {last_error}")
+
     @classmethod
     def execute_unwrap(cls, obj, settings, margin_uv, use_seams=True, uv_layer_name=None):
         """
@@ -449,27 +603,30 @@ class MinimalUVExecutor:
         uv_name = str(
             uv_layer_name or getattr(settings, "uv_layer_name", "SmartUV") or "SmartUV"
         )
+        # mesh.uv_layers.new() returns None while the object is in Edit Mode;
+        # step out to Object Mode first so ensure_uv_layer works from any mode.
+        prev_mode = getattr(obj, "mode", 'OBJECT') or 'OBJECT'
+        if prev_mode != 'OBJECT':
+            try:
+                with bpy.context.temp_override(object=obj, active_object=obj):
+                    bpy.ops.object.mode_set(mode='OBJECT')
+            except Exception:
+                pass
         if cls.ensure_uv_layer(mesh, uv_name) is None:
             raise RuntimeError(f"Unable to ensure UV layer '{uv_name}'.")
 
         island_margin = max(0.0, min(0.5, float(margin_uv)))
         method_used = "unwrap"
+        unwrap_method_used = None
 
         with cls._edit_mode(obj):
             cls._select_all(obj)
 
             with bpy.context.temp_override(object=obj, active_object=obj):
                 if use_seams:
-                    try:
-                        bpy.ops.uv.unwrap(
-                            method='ANGLE_BASED',
-                            margin=island_margin,
-                        )
-                    except TypeError:
-                        # A: the margin keyword is not on every unwrap signature.
-                        bpy.ops.uv.unwrap()
-                    except Exception as exc:
-                        raise RuntimeError(f"Unwrap failed: {exc}") from exc
+                    unwrap_method_used = cls.run_unwrap_solver(
+                        obj, settings, island_margin
+                    )
                 else:
                     # No seams planned: fall back to Smart UV Project so the
                     # mesh does not end up as one overlapping island.
@@ -509,6 +666,7 @@ class MinimalUVExecutor:
         return {
             "uv_layer": uv_name,
             "method": method_used,
+            "unwrap_method_used": unwrap_method_used or "ANGLE_BASED",
             "margin_uv": island_margin,
             "unsolved_islands": unsolved_count,
             "islands_total": total_islands,
@@ -582,8 +740,20 @@ class MinimalUVExecutor:
         except Exception as exc:
             return False, f"Minimize Stretch failed: {exc}"
 
+    @staticmethod
+    def _call_pack_islands(**kwargs):
+        """
+        Single seam through which every `bpy.ops.uv.pack_islands` call is routed.
+
+        Tests can replace this staticmethod to simulate a Blender build whose
+        packer signature rejects a keyword; production code always hits the
+        real operator here.
+        """
+        return bpy.ops.uv.pack_islands(**kwargs)
+
     @classmethod
-    def pack_islands(cls, obj, margin_uv, preserve_scale=False, uv_layer_name=None):
+    def pack_islands(cls, obj, margin_uv, preserve_scale=False, uv_layer_name=None,
+                     pack_rotation_mode='ANY', respect_pinned_uvs=True):
         """
         Packs the UV islands. Returns (success: bool, message: str).
 
@@ -600,9 +770,24 @@ class MinimalUVExecutor:
         uniform, then the packer resizes them again to fit. When normalization
         is on, the packer must only translate and rotate.
 
+        `pack_rotation_mode` caps how much the packer may turn an island:
+        'ANY' allows free rotation for maximum density, 'CARDINAL' restricts
+        it to 90-degree steps, 'AXIS_ALIGNED' forbids any tilt, and 'NONE'
+        forbids rotation outright — the mode that preserves a World Z-Up
+        alignment set before packing.
+
+        `respect_pinned_uvs` asks the packer to keep user-pinned islands
+        locked (Blender 4.2+); on builds without the keyword the request is
+        shed one tier at a time instead of failing the pack.
+
         `uv.pack_islands` polls for a UV editor, hence the context override.
         """
         island_margin = max(0.0, min(0.5, float(margin_uv)))
+
+        rotation_mode = str(pack_rotation_mode or 'ANY').upper()
+        if rotation_mode not in ('ANY', 'CARDINAL', 'AXIS_ALIGNED', 'NONE'):
+            rotation_mode = 'ANY'
+        rotate = rotation_mode != 'NONE'
 
         if uv_layer_name:
             mesh = getattr(obj, "data", None)
@@ -630,41 +815,65 @@ class MinimalUVExecutor:
                         # is not always available; packing can still proceed.
                         pass
 
-                    try:
-                        bpy.ops.uv.pack_islands(
-                            margin=island_margin,
-                            scale=not preserve_scale,
-                            # Rotation is what lets long thin islands nest
-                            # instead of each claiming a wide empty row. The
-                            # default has changed between versions, so it is
-                            # set explicitly.
-                            rotate=True,
-                            # Pack against the island's real outline rather
-                            # than its bounding box. A UV shell is almost never
-                            # rectangular, so AABB packing reserves the empty
-                            # corners of every island and wastes them.
-                            shape_method='CONCAVE',
-                            # Free rotation beats the axis-aligned and cardinal
-                            # modes on organic outlines; on hard surface the
-                            # packer settles on an axis anyway.
-                            rotate_method='ANY',
-                        )
-                    except TypeError:
-                        # A: the newer keywords are not on every build. Shed
-                        # them one tier at a time rather than dropping straight
-                        # to a bare call, so a slightly older Blender still
-                        # gets rotation and the correct scale behaviour.
-                        try:
-                            bpy.ops.uv.pack_islands(
-                                margin=island_margin,
-                                scale=not preserve_scale,
-                                rotate=True,
+                    # Full signature first, then shed one keyword tier at a
+                    # time so a slightly older Blender keeps as much of the
+                    # request as its operator can express.
+                    full = dict(
+                        margin=island_margin,
+                        scale=not preserve_scale,
+                        rotate=rotate,
+                        # Pack against the island's real outline rather than
+                        # its bounding box. A UV shell is almost never
+                        # rectangular, so AABB packing reserves the empty
+                        # corners of every island and wastes them.
+                        shape_method='CONCAVE',
+                    )
+                    if rotate:
+                        # Free rotation beats the axis-aligned and cardinal
+                        # modes on organic outlines; on hard surface the
+                        # packer settles on an axis anyway. A locked mode
+                        # expresses itself through rotate=False alone.
+                        full['rotate_method'] = rotation_mode
+                    if respect_pinned_uvs:
+                        full['pin'] = True
+                        full['pin_method'] = 'LOCKED'
+
+                    attempts = [full]
+                    for drop in ('pin_method', 'pin'):
+                        last = attempts[-1]
+                        if drop in last:
+                            attempts.append(
+                                {k: v for k, v in last.items() if k != drop}
                             )
-                        except TypeError:
+                    last = attempts[-1]
+                    if any(k in last for k in ('rotate_method', 'shape_method')):
+                        attempts.append(
+                            {
+                                k: v for k, v in last.items()
+                                if k not in ('rotate_method', 'shape_method')
+                            }
+                        )
+                    attempts.append(dict(
+                        margin=island_margin,
+                        scale=not preserve_scale,
+                        rotate=rotate,
+                    ))
+                    attempts.append(dict(margin=island_margin))
+                    attempts.append({})
+
+                    packed = False
+                    last_error = None
+                    try:
+                        for pack_kwargs in attempts:
                             try:
-                                bpy.ops.uv.pack_islands(margin=island_margin)
-                            except TypeError:
-                                bpy.ops.uv.pack_islands()
+                                cls._call_pack_islands(**pack_kwargs)
+                                packed = True
+                                break
+                            except TypeError as exc:
+                                # A: the newer keywords are not on every build.
+                                last_error = exc
+                        if not packed:
+                            raise last_error
                     except RuntimeError as exc:
                         if not has_uv_editor:
                             return False, (

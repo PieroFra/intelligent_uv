@@ -231,6 +231,72 @@ class IntelligentUVProperties(bpy.types.PropertyGroup):
         default=True,
     )
 
+    orient_mode: bpy.props.EnumProperty(
+        name="Orient Mode",
+        description=(
+            "How islands are rotated before packing. Min Area aligns each "
+            "island to its smallest bounding rectangle. World Z-Up aligns "
+            "islands upright to World +Z (gravity up), for wood grain, "
+            "archviz, and props that need a consistent vertical direction"
+        ),
+        items=[
+            (
+                'MIN_AREA',
+                "Min Area",
+                "Align islands to minimum bounding-box area (2D rotating calipers)",
+            ),
+            (
+                'WORLD_Z_UP',
+                "World Z-Up",
+                "Align islands upright to World +Z (gravity up) for wood grain, archviz, and props",
+            ),
+            (
+                'NONE',
+                "None",
+                "Keep unwrapped orientation unchanged",
+            ),
+        ],
+        default='MIN_AREA',
+    )
+
+    pack_rotation_mode: bpy.props.EnumProperty(
+        name="Pack Rotation",
+        description=(
+            "How much the packer may rotate islands while packing. Any "
+            "angle gives the densest layout; locking rotation preserves an "
+            "orientation set deliberately, such as World Z-Up"
+        ),
+        items=[
+            (
+                'ANY',
+                "Any Angle",
+                "Allow any rotation during packing for maximum density",
+            ),
+            (
+                'CARDINAL',
+                "90° Steps",
+                "Allow only 90-degree rotations during packing",
+            ),
+            (
+                'AXIS_ALIGNED',
+                "Axis Aligned",
+                "Keep islands axis-aligned during packing",
+            ),
+            (
+                'NONE',
+                "Locked (No Rotate)",
+                "Do not rotate islands during packing (preserves World Z-Up)",
+            ),
+        ],
+        default='ANY',
+    )
+
+    respect_pinned_uvs: bpy.props.BoolProperty(
+        name="Respect Pinned UVs",
+        description="Keep user-pinned UV islands locked during packing (Blender 4.2+)",
+        default=True,
+    )
+
     stack_duplicates: bpy.props.BoolProperty(
         name="Stack Repeated Parts",
         description=(
@@ -304,6 +370,16 @@ class IntelligentUVProperties(bpy.types.PropertyGroup):
         default=2048,
         min=64,
         max=16384,
+    )
+
+    checker_pattern: bpy.props.EnumProperty(
+        name="Checker Pattern",
+        description="Generated image pattern used by the checker material overlay.",
+        items=[
+            ('COLOR_GRID', "Color Grid", "Blender generated color grid image"),
+            ('UV_GRID', "UV Grid", "Blender generated UV grid image"),
+        ],
+        default='COLOR_GRID',
     )
 
     # Advanced parameters
@@ -399,6 +475,56 @@ class IntelligentUVProperties(bpy.types.PropertyGroup):
              "then open any cluster that is topologically not a disc"),
         ],
         default='VSA',
+    )
+
+    unwrap_method: bpy.props.EnumProperty(
+        name="Unwrap Method",
+        description="Unwrap solver applied to the marked seams.",
+        items=[
+            (
+                'AUTO',
+                "Auto",
+                "Use SLIM (Minimum Stretch) on organic meshes and Angle Based "
+                "on hard-surface meshes, with automatic fallback on Blender 4.2",
+            ),
+            (
+                'ANGLE_BASED',
+                "Angle Based",
+                "Classic ABF++ conformal/angle-based unwrap",
+            ),
+            (
+                'CONFORMAL',
+                "Conformal",
+                "LSCM conformal unwrap",
+            ),
+            (
+                'MINIMUM_STRETCH',
+                "Minimum Stretch (SLIM)",
+                "Iterative SLIM solver (Blender 4.3+); falls back to Angle "
+                "Based on Blender 4.2",
+            ),
+        ],
+        default='AUTO',
+    )
+
+    unwrap_no_flip: bpy.props.BoolProperty(
+        name="Prevent Flipped UVs",
+        description="Prevent UV face inversions during SLIM unwrap (Blender 4.3+)",
+        default=True,
+    )
+
+    slim_iterations: bpy.props.IntProperty(
+        name="SLIM Iterations",
+        description="Number of Minimum Stretch (SLIM) solver iterations",
+        default=10,
+        min=1,
+        max=100,
+    )
+
+    use_subsurf_data: bpy.props.BoolProperty(
+        name="Use Subsurf Data",
+        description="Map UVs taking subdivision surface modifier into account",
+        default=False,
     )
 
     auto_parameters: bpy.props.BoolProperty(

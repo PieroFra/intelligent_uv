@@ -4,7 +4,11 @@ Intelligent UV Mapping — operators package.
 """
 
 from .base import IntelligentUVBaseOperator
-from .check import IntelligentUV_OT_Check
+from .check import (
+    IntelligentUV_OT_Check,
+    IntelligentUV_OT_ToggleChecker,
+    IntelligentUV_OT_ToggleStretchMap,
+)
 from .preview_ops import (
     PREVIEW_CLASSES,
     IntelligentUV_OT_ApplyPreview,
@@ -23,6 +27,8 @@ __all__ = [
     "IntelligentUV_OT_ResetState",
     "IntelligentUV_OT_MarkSeams",
     "IntelligentUV_OT_Check",
+    "IntelligentUV_OT_ToggleChecker",
+    "IntelligentUV_OT_ToggleStretchMap",
     "PREVIEW_CLASSES",
     "IntelligentUV_OT_Preview",
     "IntelligentUV_OT_ApplyPreview",
