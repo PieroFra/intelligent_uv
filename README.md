@@ -133,7 +133,7 @@ active object is an Empty or Armature. The full history is in [CHANGELOG.md](CHA
 
 ## Installation
 
-Install the release ZIP (`intelligent_uv-1.1.0.zip`, attached to the v1.1.0
+Install the release ZIP (`intelligent_uv-1.2.0.zip`, attached to the v1.2.0
 release on the GitHub releases page) through **Edit > Preferences > Add-ons >
 Install from Disk**, or copy the `intelligent_uv` folder into your Blender
 `scripts/addons` directory. The panel appears in the 3D View sidebar (N) under the
@@ -245,11 +245,11 @@ defaults do not fit.
 
 ## Verification & Status
 
-- Full headless suite (1.1.0): **266/266 passing checks across 52 suites** on
-  Blender 5.2.0 LTS (`RISULTATO passati=266 falliti=0 totale=266`),
-  including smoke **14/14**, pipeline **13/13**, v1.1.0 guards & multi-preview **4/4**, and version consistency **4/4**.
-- UI probe (1.1.0): **92 unique static labels measured with `blf.dimensions`
-  (flagged=0)** in Italian and English (`UI_SUMMARY labels=92 flagged=0
+- Full headless suite (1.2.0): **323/323 passing checks across 57 suites** on
+  Blender 5.2.0 LTS (`RISULTATO passati=323 falliti=0 totale=323`),
+  including SLIM **11/11**, Checker **6/6**, Flipped UV **5/5**, World Z-Up & Pack **13/13**, v1.2.0 bug hunt **22/22**, smoke **14/14**, pipeline **13/13**, and version consistency **4/4**.
+- UI probe (1.2.0): **102 unique static labels measured with `blf.dimensions`
+  (flagged=0)** in Italian and English (`UI_SUMMARY labels=102 flagged=0
   region_width=561 min_safe_width=422`).
 - **G1 Blender 5.2 GUI gate, 2026-12-05**: clean install lifecycle and real
   Blender 5.2 GUI runs on `bolt_action_rifle_7_62_1k.gltf` (7/7 meshes, 19,985
@@ -285,9 +285,9 @@ Blender). Run it from the repository root with:
 powershell -NoProfile -ExecutionPolicy Bypass -File .opencode\scripts\run_tests.ps1
 ```
 
-Current state: **266 passing checks across 52 suites** (full regression of
-2026-12-12 on Blender 5.2.0 LTS, `RISULTATO passati=266 falliti=0 totale=266`; smoke
-14/14, pipeline 13/13, v1.1.0 guards 4/4, version guard 4/4). The suite covers registration,
+Current state: **323 passing checks across 57 suites** (full regression of
+2026-12-14 on Blender 5.2.0 LTS, `RISULTATO passati=323 falliti=0 totale=323`; smoke
+14/14, pipeline 13/13, v1.2.0 bug hunt 22/22, version guard 4/4). The suite covers registration,
 properties, the seam pipeline, UV layout, `api.py`, UDIM packing, UV layer
 ownership, validation and the diagnostic operators; RizomUV integration
 remains uncovered headless because it needs the external program installed.
