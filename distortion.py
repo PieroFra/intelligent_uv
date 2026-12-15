@@ -783,16 +783,26 @@ class DistortionAnalyzer:
         if not segments:
             return None
 
-        min_x = min(min(p[0], q[0]) for p, q in segments)
-        max_x = max(max(p[0], q[0]) for p, q in segments)
-        min_y = min(min(p[1], q[1]) for p, q in segments)
-        max_y = max(max(p[1], q[1]) for p, q in segments)
+        clean_segs = [
+            (p, q) for p, q in segments
+            if (math.isfinite(p[0]) and math.isfinite(p[1])
+                and math.isfinite(q[0]) and math.isfinite(q[1]))
+        ]
+        if not clean_segs:
+            return None
+
+        min_x = min(min(p[0], q[0]) for p, q in clean_segs)
+        max_x = max(max(p[0], q[0]) for p, q in clean_segs)
+        min_y = min(min(p[1], q[1]) for p, q in clean_segs)
+        max_y = max(max(p[1], q[1]) for p, q in clean_segs)
 
         extent = max(max_x - min_x, max_y - min_y)
+        if not math.isfinite(extent):
+            return None
         cell = max(extent / 32.0, 1e-9)
 
         grid = {}
-        for p, q in segments:
+        for p, q in clean_segs:
             x0, x1 = (p[0], q[0]) if p[0] <= q[0] else (q[0], p[0])
             y0, y1 = (p[1], q[1]) if p[1] <= q[1] else (q[1], p[1])
             for gx in range(int(x0 // cell), int(x1 // cell) + 1):
@@ -824,15 +834,37 @@ class DistortionAnalyzer:
                 return False
 
         grid, cell = index_b
+        if not grid:
+            return False
+
+        min_gx = min(k[0] for k in grid)
+        max_gx = max(k[0] for k in grid)
+        min_gy = min(k[1] for k in grid)
+        max_gy = max(k[1] for k in grid)
 
         tested = 0
+        cells_visited = 0
+        max_cells = cls._MAX_SEGMENT_TESTS_PER_PAIR * 4
 
         for p, q in seg_a:
+            if not (math.isfinite(p[0]) and math.isfinite(p[1])
+                    and math.isfinite(q[0]) and math.isfinite(q[1])):
+                continue
             x0, x1 = (p[0], q[0]) if p[0] <= q[0] else (q[0], p[0])
             y0, y1 = (p[1], q[1]) if p[1] <= q[1] else (q[1], p[1])
 
-            for gx in range(int(x0 // cell), int(x1 // cell) + 1):
-                for gy in range(int(y0 // cell), int(y1 // cell) + 1):
+            gx0 = max(min_gx, int(x0 // cell))
+            gx1 = min(max_gx, int(x1 // cell))
+            gy0 = max(min_gy, int(y0 // cell))
+            gy1 = min(max_gy, int(y1 // cell))
+            if gx0 > gx1 or gy0 > gy1:
+                continue
+
+            for gx in range(gx0, gx1 + 1):
+                for gy in range(gy0, gy1 + 1):
+                    cells_visited += 1
+                    if cells_visited > max_cells:
+                        return False
                     for r, s in grid.get((gx, gy), ()):
                         # Cheap bbox reject before the exact test.
                         if max(r[0], s[0]) < x0 or min(r[0], s[0]) > x1:

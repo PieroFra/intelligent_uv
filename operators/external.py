@@ -395,6 +395,10 @@ class ExternalEngineMixin:
 
         if completed:
             self._mark_ok(name)
+            try:
+                bpy.ops.ed.undo_push(message="Intelligent UV (RizomUV)")
+            except Exception:
+                pass
 
         self._advance_queue()
 

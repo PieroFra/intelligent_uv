@@ -9,6 +9,7 @@ gates without duplicating pipeline wiring across callers.
 from types import SimpleNamespace
 import time
 
+import bmesh
 import bpy
 
 from . import auto_params, orientation, preview, recovery, stacking, straighten, symmetry, texture_sets, udim, vsa
@@ -699,25 +700,41 @@ def _reunwrap_island(obj, faces, settings, method, no_flip, margin, uv_name):
         except Exception:
             return False
 
-        polygons = mesh.polygons
-        try:
-            for poly in polygons:
-                poly.select = False
-            selected = False
-            for fidx in faces:
-                if 0 <= fidx < len(polygons):
-                    polygons[fidx].select = True
-                    selected = True
-            if not selected:
-                return False
-        except Exception:
+        face_set = {fidx for fidx in faces if 0 <= fidx < len(mesh.polygons)}
+        if not face_set:
             return False
 
         solver_settings = _UnwrapSettingsOverride(settings, method, no_flip)
         try:
             with MinimalUVExecutor._edit_mode(obj):
-                with bpy.context.temp_override(object=obj, active_object=obj):
-                    MinimalUVExecutor.run_unwrap_solver(obj, solver_settings, margin)
+                # Use BMesh face selection inside Edit Mode so prior vertex/edge
+                # selections from full-mesh unwraps never leak into other islands.
+                bm = bmesh.from_edit_mesh(mesh)
+                bm.faces.ensure_lookup_table()
+                prev_sel_mode = set(bm.select_mode)
+                prev_face_sel = [f.select for f in bm.faces]
+                try:
+                    bm.select_mode = {'FACE'}
+                    for v in bm.verts:
+                        v.select = False
+                    for e in bm.edges:
+                        e.select = False
+                    for f in bm.faces:
+                        f.select = (f.index in face_set)
+                    bm.select_flush_mode()
+                    bmesh.update_edit_mesh(mesh, loop_triangles=False, destructive=False)
+                    with bpy.context.temp_override(object=obj, active_object=obj):
+                        MinimalUVExecutor.run_unwrap_solver(obj, solver_settings, margin)
+                finally:
+                    try:
+                        for f, was_sel in zip(bm.faces, prev_face_sel):
+                            f.select = was_sel
+                        if prev_sel_mode:
+                            bm.select_mode = prev_sel_mode
+                        bm.select_flush_mode()
+                        bmesh.update_edit_mesh(mesh, loop_triangles=False, destructive=False)
+                    except Exception:
+                        pass
         except Exception:
             return False
         return True
@@ -822,18 +839,20 @@ def run_relief_cuts(obj, state, report=None):
         Rollback guard for one repair attempt.
 
         A repair is kept only when the layout strictly improves. An island
-        that had flipped faces must see its fold strictly recede; whatever
-        the case, the rest of the layout must not get measurably worse.
+        that had flipped faces must see global flipped count strictly recede;
+        whatever the case, the rest of the layout must not get measurably worse.
         """
         nonlocal baseline
-        density_before, angle_before, _ = baseline
+        density_before, angle_before, flipped_before = baseline
         density_after, angle_after, flipped_after = after
+        density_cap = max(density_before * 1.1, density_before + 0.05)
+        angle_cap = max(angle_before * 1.1, angle_before + 1.0)
         degraded = (
-            density_after > density_before * 1.1
-            or angle_after > angle_before * 1.1
+            density_after > density_cap
+            or angle_after > angle_cap
         )
         if island_flipped > 0:
-            accepted = flipped_after < island_flipped and not degraded
+            accepted = flipped_after < flipped_before and not degraded
         else:
             accepted = (
                 density_after < density_before
@@ -1215,6 +1234,19 @@ def run_native_pipeline(
     execution_info = state.get("execution_info") or {}
     t_unwrap0 = time.perf_counter()
 
+    # Snapshot user-pinned UVs before unwrap/postprocess so straighten,
+    # texel density, orientation, packing, and coverage never displace them.
+    pinned_snapshot = {}
+    if bool(getattr(settings, "respect_pinned_uvs", True)):
+        pre_uv = MinimalUVExecutor.get_uv_layer(obj.data, target_layer)
+        if pre_uv is not None:
+            try:
+                for li, entry in enumerate(pre_uv.data):
+                    if bool(getattr(entry, "pin_uv", False)):
+                        pinned_snapshot[li] = (float(entry.uv.x), float(entry.uv.y))
+            except Exception:
+                pinned_snapshot = {}
+
     if not skip_unwrap:
         try:
             uv_layers = getattr(obj.data, "uv_layers", None)
@@ -1464,6 +1496,19 @@ def run_native_pipeline(
 
     if pack_msg:
         _emit(report, "INFO" if pack_ok else "WARNING", pack_msg)
+
+    if pinned_snapshot:
+        uv_layer = MinimalUVExecutor.get_uv_layer(obj.data, target_layer)
+        if uv_layer is not None:
+            try:
+                data = uv_layer.data
+                n_loops = len(data)
+                for li, (u, v) in pinned_snapshot.items():
+                    if 0 <= li < n_loops:
+                        data[li].uv = (u, v)
+                        data[li].pin_uv = True
+            except Exception:
+                pass
 
     uv_layer = MinimalUVExecutor.get_uv_layer(obj.data, target_layer)
     if global_density:

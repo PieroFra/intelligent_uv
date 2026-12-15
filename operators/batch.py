@@ -152,6 +152,12 @@ class BatchQueueMixin:
             if settings is not None and bool(
                 getattr(settings, "normalize_texel_density", True)
             ):
+                for obj in queue:
+                    if getattr(obj, "mode", 'OBJECT') == 'EDIT' and hasattr(obj, "update_from_editmode"):
+                        try:
+                            obj.update_from_editmode()
+                        except Exception:
+                            pass
                 result = texel_density.global_target_density(queue)
                 if result.get("ok"):
                     self._global_density = result["target_density"]

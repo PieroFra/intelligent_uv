@@ -293,6 +293,11 @@ class MinimalUVExecutor:
                     # Best-effort restore inside a finally: this must stay broad,
                     # or a failure here would mask the exception being propagated.
                     print(f"[IUV_UV_EXECUTOR] Unable to restore Object Mode: {exc}")
+            elif getattr(obj, "mode", 'OBJECT') == 'EDIT' and hasattr(obj, "update_from_editmode"):
+                try:
+                    obj.update_from_editmode()
+                except Exception:
+                    pass
             if active_changed and vl_objects is not None and previous_active is not None:
                 try:
                     vl_objects.active = previous_active
@@ -561,6 +566,10 @@ class MinimalUVExecutor:
             attempts.append((
                 method,
                 dict(method=method, margin=margin),
+            ))
+            attempts.append((
+                'ANGLE_BASED',
+                dict(method='ANGLE_BASED', margin=margin),
             ))
         else:
             attempts.append((
@@ -929,6 +938,13 @@ class MinimalUVExecutor:
         del island_analysis
         if not mesh or not uv_layer:
             return False, "Mesh or UV layer unavailable for coverage scaling."
+
+        if bool(getattr(settings, "respect_pinned_uvs", False)):
+            try:
+                if any(bool(getattr(d, "pin_uv", False)) for d in getattr(uv_layer, "data", ())):
+                    return True, "Coverage scaling skipped to preserve pinned UVs."
+            except Exception:
+                pass
 
         try:
             target_coverage = float(getattr(settings, "target_coverage", 0.95) or 0.95)

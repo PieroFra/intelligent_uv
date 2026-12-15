@@ -1,8 +1,8 @@
 schema_version = "1.0.0"
 
 id = "intelligent_uv"
-version = "1.2.0"
-changelog = "v1.2.0: SLIM (MINIMUM_STRETCH) solver with AUTO/ANGLE_BASED/CONFORMAL/MINIMUM_STRETCH selector and Blender 4.2 fallback, 1-click Checker Material & Viewport Stretch Overlay toggles with exact material restore, Flipped UV / intra-island self-fold detection and auto-repair, World Z-Up / Gravity Align orientation, Pack Rotation Mode (ANY/CARDINAL/AXIS_ALIGNED/NONE), and Respect Pinned UVs. Verified 323/323 checks across 57 suites on Blender 5.2 LTS."
+version = "1.2.1"
+changelog = "v1.2.1: Real-world hardening & 17 bug fixes from adversarial stress testing (OBJECT-linked material slots, materials.pop, single-user fake_user protection, Stretch Map active_color & Edit Mode support, Check Mesh Edit Mode flush, BMesh face-isolated _reunwrap_island, multi-island flipped-UV acceptance guard, finite/grid-clamped distortion & orientation, pinned-UV lock 0.00 delta, disconnected-panel meshes, and 4.2 SLIM margin fallback). Verified 336/336 checks across 58 suites."
 name = "Intelligent UV Mapping"
 tagline = "VSA/Curvature Auto-Seams, SLIM Unwrap, Checker QA & UDIM"
 maintainer = "Pierfrancesco Diodato"

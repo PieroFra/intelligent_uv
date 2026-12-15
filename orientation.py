@@ -216,46 +216,52 @@ def world_up_angle(mesh_or_bm, uv_layer, face_indices, world_matrix=None):
             continue
 
         area = _face_area(face)
-        if area <= 1e-12:
+        if not math.isfinite(area) or area <= 1e-12:
             continue
 
         samples = list(_face_loop_uvs(mesh_or_bm, uv_layer, face))
         if len(samples) < 3:
             continue
 
-        origin, _uv0 = samples[0]
+        origin, uv0 = samples[0]
+        if not (math.isfinite(origin.x) and math.isfinite(origin.y) and math.isfinite(origin.z)
+                and math.isfinite(uv0[0]) and math.isfinite(uv0[1])):
+            continue
 
         # First pair of edges from the origin that is not collinear: the two
         # sides of the 3D->UV Jacobian in world space (so rotation and
         # non-uniform scale are accounted for accurately).
         basis = None
         for i in range(1, len(samples) - 1):
-            e1 = samples[i][0] - origin
+            p_i, uv_i = samples[i]
+            if not (math.isfinite(p_i.x) and math.isfinite(p_i.y) and math.isfinite(p_i.z)
+                    and math.isfinite(uv_i[0]) and math.isfinite(uv_i[1])):
+                continue
+            e1 = p_i - origin
             if m3 is not None:
                 e1 = m3 @ e1
-            if e1.length <= 1e-12:
+            if not (math.isfinite(e1.x) and math.isfinite(e1.y) and math.isfinite(e1.z)) or e1.length <= 1e-12:
                 continue
             for j in range(i + 1, len(samples)):
-                e2 = samples[j][0] - origin
+                p_j, uv_j = samples[j]
+                if not (math.isfinite(p_j.x) and math.isfinite(p_j.y) and math.isfinite(p_j.z)
+                        and math.isfinite(uv_j[0]) and math.isfinite(uv_j[1])):
+                    continue
+                e2 = p_j - origin
                 if m3 is not None:
                     e2 = m3 @ e2
-                if e2.length <= 1e-12:
+                if not (math.isfinite(e2.x) and math.isfinite(e2.y) and math.isfinite(e2.z)) or e2.length <= 1e-12:
                     continue
                 cross = e1.cross(e2)
-                if cross.length <= 1e-12:
+                cross_len = cross.length
+                if not math.isfinite(cross_len) or cross_len <= 1e-12:
                     continue
-                duv1 = (
-                    samples[i][1][0] - samples[0][1][0],
-                    samples[i][1][1] - samples[0][1][1],
-                )
-                duv2 = (
-                    samples[j][1][0] - samples[0][1][0],
-                    samples[j][1][1] - samples[0][1][1],
-                )
-                det = duv1[0] * duv2[1] - duv1[1] * duv2[0]
-                if abs(det) <= 1e-12:
+                duv1 = (uv_i[0] - uv0[0], uv_i[1] - uv0[1])
+                duv2 = (uv_j[0] - uv0[0], uv_j[1] - uv0[1])
+                det_uv = duv1[0] * duv2[1] - duv1[1] * duv2[0]
+                if not math.isfinite(det_uv) or abs(det_uv) <= 1e-12:
                     continue
-                basis = (e1, e2, cross.normalized(), duv1, duv2)
+                basis = (e1, e2, cross / cross_len, 0.5 * cross_len, duv1, duv2)
                 break
             if basis is not None:
                 break
@@ -263,47 +269,46 @@ def world_up_angle(mesh_or_bm, uv_layer, face_indices, world_matrix=None):
         if basis is None:
             continue
 
-        e1, e2, normal, duv1, duv2 = basis
+        e1, e2, normal, world_area, duv1, duv2 = basis
 
         # World +Z flattened onto the world-space face plane; a horizontal
         # face has no in-plane component and says nothing about which way is up.
         projected = up - normal * up.dot(normal)
-        if projected.length <= 1e-9:
+        if not math.isfinite(projected.length) or projected.length <= 1e-9:
             continue
 
-        # Solve projected = s*e1 + t*e2 in the face plane (normal equations;
-        # the projection is in-plane, so the least-squares residual is zero).
+        # Solve projected = s*e1 + t*e2 in the face plane (scale-invariant det).
         g11 = e1.dot(e1)
         g12 = e1.dot(e2)
         g22 = e2.dot(e2)
         det = g11 * g22 - g12 * g12
-        if abs(det) <= 1e-20:
+        if not (math.isfinite(det) and g11 > 0.0 and g22 > 0.0) or abs(det) <= 1e-12 * g11 * g22:
             continue
         r1 = e1.dot(projected)
         r2 = e2.dot(projected)
         s = (g22 * r1 - g12 * r2) / det
         t = (g11 * r2 - g12 * r1) / det
 
-        # A 3D direction s*e1 + t*e2 corresponds to the UV direction
-        # s*duv1 + t*duv2, because e1/e2 map to duv1/duv2 exactly.
         dir_x = s * duv1[0] + t * duv2[0]
         dir_y = s * duv1[1] + t * duv2[1]
+        if not (math.isfinite(dir_x) and math.isfinite(dir_y)):
+            continue
 
-        sum_x += dir_x * area
-        sum_y += dir_y * area
-        weight += area
+        w = world_area if (math.isfinite(world_area) and world_area > 1e-12) else area
+        sum_x += dir_x * w
+        sum_y += dir_y * w
+        weight += w
 
-    if weight <= 1e-12:
+    if not math.isfinite(weight) or weight <= 1e-12:
         return 0.0
 
     avg_x = sum_x / weight
     avg_y = sum_y / weight
-    if math.hypot(avg_x, avg_y) <= 1e-9:
+    if not (math.isfinite(avg_x) and math.isfinite(avg_y)) or math.hypot(avg_x, avg_y) <= 1e-9:
         return 0.0
 
-    # Rotating by atan2(x, y) maps the direction (x, y) onto +V: the same
-    # convention min_area_angle uses (the returned angle is what to rotate BY).
-    return math.atan2(avg_x, avg_y)
+    angle = math.atan2(avg_x, avg_y)
+    return angle if math.isfinite(angle) else 0.0
 
 
 def _island_loops_and_points(mesh, uv_layer, faces):

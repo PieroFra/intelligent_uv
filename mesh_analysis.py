@@ -682,7 +682,8 @@ class MeshAnalyzer:
 
         result.manifold_edge_count = manifold_edges
 
-        if manifold_edges == 0 and result.face_count > 1:
+        if (manifold_edges == 0 and not result.boundary_edges
+                and not result.non_manifold_edges and result.face_count > 1):
             result.errors.append(
                 "Edge/face connectivity could not be read from this mesh "
                 f"(source: {result.topology_source}). "

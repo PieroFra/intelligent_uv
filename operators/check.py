@@ -109,6 +109,12 @@ class IntelligentUV_OT_Check(IntelligentUVBaseOperator):
     def execute(self, context):
         obj = ContextGuard.get_context_object(context)
 
+        if getattr(obj, "mode", 'OBJECT') == 'EDIT' and hasattr(obj, "update_from_editmode"):
+            try:
+                obj.update_from_editmode()
+            except Exception:
+                pass
+
         try:
             mesh_analysis = MeshAnalyzer.analyze(obj.data)
         except Exception as exc:

@@ -1,7 +1,7 @@
 # Intelligent UV Mapping: Blender Add-on
 
 [![Blender](https://img.shields.io/badge/Blender-4.2%20LTS%20%E2%80%94%205.2%2B-blueviolet)](https://www.blender.org)
-[![Version](https://img.shields.io/badge/version-1.2.0-brightgreen)](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.2.0)
+[![Version](https://img.shields.io/badge/version-1.2.1-brightgreen)](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.2.1)
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-blue)](LICENSE)
 [![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/PieroFra/badge.svg)](https://hub.xerj.org/contributors/PieroFra)
 [![Downloads](https://img.shields.io/github/downloads/PieroFra/intelligent_uv/total?label=downloads)](https://github.com/PieroFra/intelligent_uv/releases)
@@ -9,14 +9,14 @@
 Automated UV unwrapping for Blender: curvature-driven seam planning, island
 merging, texel density normalization, and an optional bridge to RizomUV.
 
-Version 1.2.0 · targets Blender 4.2+ · tested against Blender 5.2 LTS  
+Version 1.2.1 · targets Blender 4.2+ · tested against Blender 5.2 LTS  
 Author: Pierfrancesco Diodato · License: GPL-3.0-or-later
 
 ## Quick Install
 
 - **Recommended Blender Version:** **Blender 5.2 LTS** (tested locally) · **Minimum:** **Blender 4.2 LTS** (`blender_manifest.toml`).
 
-1. Download **`intelligent_uv-1.2.0.zip`** (full edition with optional RizomUV bridge) or **`intelligent_uv-1.2.0-nativo-extension.zip`** (Blender-only native edition) from the [v1.2.0 GitHub Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.2.0).
+1. Download **`intelligent_uv-1.2.1.zip`** (full edition with optional RizomUV bridge) or **`intelligent_uv-1.2.1-nativo-extension.zip`** (Blender-only native edition) from the [v1.2.1 GitHub Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.2.1).
 2. In Blender, open **Edit > Preferences > Add-ons > Install from Disk...** (legacy ZIP) or **Edit > Preferences > Get Extensions > Install from Disk...** (native extension ZIP).
 3. Enable **Intelligent UV Mapping** and open **3D Viewport > Sidebar (`N`) > Intelligent UV**.
 4. **Reinstall note:** restart Blender before overwriting an active install so `Scene.intelligent_uv_settings` is never live during reload.
@@ -25,7 +25,7 @@ Author: Pierfrancesco Diodato · License: GPL-3.0-or-later
 
 https://github.com/user-attachments/assets/c66db9fe-29cb-4989-8cb7-426010e7efd8
 
-[Download the v1.2.0 Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.2.0) · Credits: *Damaged Helmet* by `theblueturtle_` (CC-BY 4.0)
+[Download the v1.2.1 Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.2.1) · Credits: *Damaged Helmet* by `theblueturtle_` (CC-BY 4.0)
 
 ## Concrete Example of the Result
 
@@ -39,9 +39,9 @@ https://github.com/user-attachments/assets/c66db9fe-29cb-4989-8cb7-426010e7efd8
 
 | Channel | Status |
 |---|---|
-| **Blender Extensions** | [`v1.2.0`](https://extensions.blender.org/add-ons/intelligent-uv/) native edition on [extensions.blender.org](https://extensions.blender.org/add-ons/intelligent-uv/) |
-| **GitHub Release** | [`v1.2.0`](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.2.0) (`intelligent_uv-1.2.0.zip` full edition with optional RizomUV + `intelligent_uv-1.2.0-nativo-extension.zip`) |
-| **Local Validated** | `v1.2.0` — `323/323` checks pass across `57` suites on Blender `5.2.0 LTS` (SLIM `11/11`, Checker `6/6`, Flipped UV `5/5`, World Z-Up & Pack `13/13`, Bug Hunt `22/22`, smoke `14/14`, pipeline `13/13`, UI probe `102` labels `flagged=0`, `G3_NATIVE OK`) |
+| **Blender Extensions** | [`v1.2.1`](https://extensions.blender.org/add-ons/intelligent-uv/) native edition on [extensions.blender.org](https://extensions.blender.org/add-ons/intelligent-uv/) |
+| **GitHub Release** | [`v1.2.1`](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.2.1) (`intelligent_uv-1.2.1.zip` full edition with optional RizomUV + `intelligent_uv-1.2.1-nativo-extension.zip`) |
+| **Local Validated** | `v1.2.1` — `336/336` checks pass across `58` suites on Blender `5.2+` (SLIM `11/11`, Checker `6/6`, Flipped UV `5/5`, World Z-Up & Pack `13/13`, Bug Hunt `22/22`, Real-World Stress `13/13`, smoke `14/14`, pipeline `13/13`, UI probe `102` labels `flagged=0`, `G3_NATIVE OK`) |
 
 ---
 
@@ -133,7 +133,7 @@ active object is an Empty or Armature. The full history is in [CHANGELOG.md](CHA
 
 ## Installation
 
-Install the release ZIP (`intelligent_uv-1.2.0.zip`, attached to the v1.2.0
+Install the release ZIP (`intelligent_uv-1.2.1.zip`, attached to the v1.2.1
 release on the GitHub releases page) through **Edit > Preferences > Add-ons >
 Install from Disk**, or copy the `intelligent_uv` folder into your Blender
 `scripts/addons` directory. The panel appears in the 3D View sidebar (N) under the

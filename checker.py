@@ -121,6 +121,10 @@ def get_or_create_checker_material(resolution=1024, pattern='COLOR_GRID'):
     return material
 
 
+OBJ_BACKUP_PROP_KEY = "iuv_checker_obj_backup"
+STRETCH_PREV_COLOR_KEY = "iuv_stretch_prev_active_color"
+
+
 def is_checker_active(obj):
     """True when `obj` is a mesh carrying a checker backup."""
     if obj is None or getattr(obj, "type", None) != 'MESH':
@@ -129,13 +133,13 @@ def is_checker_active(obj):
     if mesh is None:
         return False
     try:
-        return BACKUP_PROP_KEY in mesh
+        return (BACKUP_PROP_KEY in mesh) or (OBJ_BACKUP_PROP_KEY in obj)
     except (TypeError, KeyError):
         return False
 
 
 def _read_backup(mesh):
-    """Parses the checker backup JSON. Returns (slots, indices) or None."""
+    """Parses the checker backup JSON. Returns (slots, indices, fake_users) or None."""
     try:
         raw = mesh[BACKUP_PROP_KEY]
     except (KeyError, TypeError):
@@ -144,16 +148,63 @@ def _read_backup(mesh):
         data = json.loads(raw)
         slots = list(data.get("slots", []))
         indices = list(data.get("indices", []))
+        fake_users = dict(data.get("fake_users", {}) or {})
     except (ValueError, TypeError, AttributeError):
         return None
-    return slots, indices
+    return slots, indices, fake_users
 
 
-def _write_backup(mesh, slots, indices):
+def _write_backup(mesh, slots, indices, fake_users=None):
+    payload = {"slots": slots, "indices": indices}
+    if fake_users:
+        payload["fake_users"] = dict(fake_users)
     try:
-        mesh[BACKUP_PROP_KEY] = json.dumps({"slots": slots, "indices": indices})
+        mesh[BACKUP_PROP_KEY] = json.dumps(payload)
     except (TypeError, OverflowError):
         pass
+
+
+def _read_obj_slot_backup(obj):
+    try:
+        raw = obj[OBJ_BACKUP_PROP_KEY]
+        data = json.loads(raw)
+        return dict(data.get("obj_slots", {}) or {}), dict(data.get("fake_users", {}) or {})
+    except Exception:
+        return None
+
+
+def _write_obj_slot_backup(obj, obj_slots, fake_users=None):
+    payload = {"obj_slots": obj_slots}
+    if fake_users:
+        payload["fake_users"] = dict(fake_users)
+    try:
+        obj[OBJ_BACKUP_PROP_KEY] = json.dumps(payload)
+    except (TypeError, OverflowError):
+        pass
+
+
+def _protect_material_fake_user(mat, fake_users):
+    """Protects single-user materials from being purged across .blend save/reload."""
+    if mat is None:
+        return
+    name = getattr(mat, "name", None)
+    if not name or name in fake_users:
+        return
+    try:
+        fake_users[name] = bool(getattr(mat, "use_fake_user", False))
+        mat.use_fake_user = True
+    except Exception:
+        pass
+
+
+def _restore_material_fake_users(fake_users):
+    for name, prev in (fake_users or {}).items():
+        mat = bpy.data.materials.get(name) if name else None
+        if mat is not None:
+            try:
+                mat.use_fake_user = bool(prev)
+            except Exception:
+                pass
 
 
 def _assign_checker(obj, material):
@@ -199,10 +250,22 @@ def enable_checker(obj, resolution=1024, pattern='COLOR_GRID'):
         _assign_checker(obj, material)
         return True
 
+    # Capture DATA-linked slots from mesh.materials and OBJECT-linked slots per object.
+    mesh_mats = getattr(mesh, "materials", None) or ()
     slots = []
-    for slot in getattr(obj, "material_slots", None) or ():
-        mat = getattr(slot, "material", None)
+    mesh_fake_users = {}
+    for mat in mesh_mats:
         slots.append(mat.name if mat is not None else None)
+        _protect_material_fake_user(mat, mesh_fake_users)
+
+    obj_slots = {}
+    obj_fake_users = {}
+    for idx, slot in enumerate(getattr(obj, "material_slots", None) or ()):
+        if getattr(slot, "link", 'DATA') == 'OBJECT':
+            mat = getattr(slot, "material", None)
+            obj_slots[str(idx)] = mat.name if mat is not None else None
+            _protect_material_fake_user(mat, obj_fake_users)
+
     indices = []
     for poly in getattr(mesh, "polygons", None) or ():
         try:
@@ -210,13 +273,22 @@ def enable_checker(obj, resolution=1024, pattern='COLOR_GRID'):
         except (TypeError, ValueError):
             indices.append(0)
 
-    _write_backup(mesh, slots, indices)
+    if BACKUP_PROP_KEY not in mesh:
+        _write_backup(mesh, slots, indices, mesh_fake_users)
+    if obj_slots:
+        _write_obj_slot_backup(obj, obj_slots, obj_fake_users)
 
     assigned = _assign_checker(obj, material)
     if assigned == 0 and not (getattr(obj, "material_slots", None)):
         # No slot could be created or filled: leave no dangling backup.
+        _restore_material_fake_users(mesh_fake_users)
+        _restore_material_fake_users(obj_fake_users)
         try:
             del mesh[BACKUP_PROP_KEY]
+        except (KeyError, TypeError):
+            pass
+        try:
+            del obj[OBJ_BACKUP_PROP_KEY]
         except (KeyError, TypeError):
             pass
         return False
@@ -225,8 +297,9 @@ def enable_checker(obj, resolution=1024, pattern='COLOR_GRID'):
 
 def disable_checker(obj):
     """
-    Restores the exact original material slots and polygon material indices,
-    then removes the backup. Returns False when the checker was not active.
+    Restores the exact original material slots (both DATA and OBJECT linked)
+    and polygon material indices, then removes the backup. Returns False when
+    the checker was not active.
     """
     if obj is None or getattr(obj, "type", None) != 'MESH':
         return False
@@ -235,63 +308,87 @@ def disable_checker(obj):
         return False
 
     backup = _read_backup(mesh)
-    # The key goes first: even a half-restore must not leave the mesh marked
+    obj_backup = _read_obj_slot_backup(obj)
+    # The keys go first: even a half-restore must not leave the mesh marked
     # as checker-active, or a later toggle would skip the capture.
     try:
         del mesh[BACKUP_PROP_KEY]
     except (KeyError, TypeError):
         pass
+    try:
+        del obj[OBJ_BACKUP_PROP_KEY]
+    except (KeyError, TypeError):
+        pass
 
-    if backup is None:
-        return False
-    slots, indices = backup
+    restored_any = False
+    if backup is not None:
+        slots, indices, mesh_fake_users = backup
+        materials = getattr(mesh, "materials", None)
+        if materials is not None:
+            slot_names = [name if isinstance(name, str) else None for name in slots]
+            if not slot_names:
+                try:
+                    materials.clear()
+                except Exception:
+                    pass
+            else:
+                while len(materials) > len(slot_names):
+                    try:
+                        materials.pop(index=-1)
+                    except Exception:
+                        break
+                while len(materials) < len(slot_names):
+                    try:
+                        materials.append(None)
+                    except Exception:
+                        break
+                for i, name in enumerate(slot_names):
+                    mat = bpy.data.materials.get(name) if name else None
+                    try:
+                        materials[i] = mat
+                    except Exception:
+                        continue
 
-    materials = getattr(mesh, "materials", None)
-    if materials is None:
-        return False
+            polygon_count = len(getattr(mesh, "polygons", None) or ())
+            slot_count = len(materials) if slot_names else 0
+            for i, value in enumerate(indices):
+                if i >= polygon_count:
+                    break
+                try:
+                    index = int(value)
+                except (TypeError, ValueError):
+                    continue
+                if index >= slot_count:
+                    index = max(slot_count - 1, 0)
+                try:
+                    mesh.polygons[i].material_index = index
+                except Exception:
+                    continue
+            _restore_material_fake_users(mesh_fake_users)
+            restored_any = True
 
-    slot_names = [name if isinstance(name, str) else None for name in slots]
-
-    if not slot_names:
-        # The mesh originally had no material slots at all.
-        try:
-            materials.clear()
-        except Exception:
-            pass
-    else:
-        while len(materials) > len(slot_names):
+    if obj_backup is not None:
+        obj_slots, obj_fake_users = obj_backup
+        mslots = getattr(obj, "material_slots", None) or ()
+        for k, name in obj_slots.items():
             try:
-                materials.remove(materials[-1])
-            except Exception:
-                break
-        for i, name in enumerate(slot_names):
-            mat = bpy.data.materials.get(name) if name else None
-            try:
-                materials[i] = mat
-            except Exception:
+                idx = int(k)
+            except (TypeError, ValueError):
                 continue
-
-    polygon_count = len(getattr(mesh, "polygons", None) or ())
-    slot_count = len(materials) if slot_names else 0
-    for i, value in enumerate(indices):
-        if i >= polygon_count:
-            break
-        try:
-            index = int(value)
-        except (TypeError, ValueError):
-            continue
-        if index >= slot_count:
-            index = max(slot_count - 1, 0)
-        try:
-            mesh.polygons[i].material_index = index
-        except Exception:
-            continue
+            if 0 <= idx < len(mslots):
+                mat = bpy.data.materials.get(name) if name else None
+                try:
+                    mslots[idx].material = mat
+                except Exception:
+                    continue
+        _restore_material_fake_users(obj_fake_users)
+        restored_any = True
 
     try:
         mesh.update()
     except Exception:
         pass
-    return True
+    return restored_any
 
 
 def _dedupe_mesh_objects(objs):
@@ -314,25 +411,33 @@ def _dedupe_mesh_objects(objs):
 
 def toggle_checker(objs, resolution=1024, pattern='COLOR_GRID'):
     """
-    Toggles the checker on every unique mesh datablock in `objs`.
+    Toggles the checker on every mesh in `objs` (handling both shared mesh
+    datablocks and per-object OBJECT-linked material slots).
 
-    Returns (enabled, count): when any mesh is already checker-active the
-    active ones are disabled and enabled is False; otherwise the checker is
-    enabled on all meshes and enabled is True. `count` is the number of unique
-    meshes actually changed.
+    Returns (enabled, count): `count` is the number of unique meshes changed.
     """
-    meshes = _dedupe_mesh_objects(objs)
-    if not meshes:
+    all_meshes = [
+        obj for obj in (objs or [])
+        if obj is not None and getattr(obj, "type", None) == 'MESH' and getattr(obj, "data", None) is not None
+    ]
+    unique_meshes = _dedupe_mesh_objects(all_meshes)
+    if not unique_meshes:
         return False, 0
 
-    if any(is_checker_active(obj) for obj in meshes):
-        count = sum(1 for obj in meshes if disable_checker(obj))
-        return False, count
+    if any(is_checker_active(obj) for obj in all_meshes):
+        changed_ptrs = set()
+        for obj in all_meshes:
+            if disable_checker(obj):
+                ptr = obj.data.as_pointer() if hasattr(obj.data, "as_pointer") else id(obj.data)
+                changed_ptrs.add(ptr)
+        return False, len(changed_ptrs)
 
-    count = sum(
-        1 for obj in meshes if enable_checker(obj, resolution, pattern)
-    )
-    return True, count
+    changed_ptrs = set()
+    for obj in all_meshes:
+        if enable_checker(obj, resolution, pattern):
+            ptr = obj.data.as_pointer() if hasattr(obj.data, "as_pointer") else id(obj.data)
+            changed_ptrs.add(ptr)
+    return True, len(changed_ptrs)
 
 
 def resolution_from_settings(settings):
@@ -539,7 +644,15 @@ def apply_stretch_color_attribute(obj, uv_layer_name=None):
         return False
 
     existing = attributes.get(STRETCH_ATTR_NAME)
-    if existing is not None:
+    if existing is None:
+        # Preserve previous active color attribute name so clearing restores it.
+        prev_active = getattr(attributes, "active_color", None)
+        if prev_active is not None and getattr(prev_active, "name", None) != STRETCH_ATTR_NAME:
+            try:
+                mesh[STRETCH_PREV_COLOR_KEY] = str(prev_active.name)
+            except Exception:
+                pass
+    else:
         try:
             attributes.remove(existing)
         except Exception:
@@ -632,6 +745,20 @@ def clear_stretch_color_attribute(obj):
         attributes.remove(attribute)
     except Exception:
         return False
+    prev_name = None
+    try:
+        prev_name = mesh.get(STRETCH_PREV_COLOR_KEY)
+        if STRETCH_PREV_COLOR_KEY in mesh:
+            del mesh[STRETCH_PREV_COLOR_KEY]
+    except Exception:
+        prev_name = None
+    if isinstance(prev_name, str) and prev_name:
+        prev_attr = attributes.get(prev_name)
+        if prev_attr is not None:
+            try:
+                attributes.active_color = prev_attr
+            except Exception:
+                pass
     try:
         mesh.update()
     except Exception:
@@ -641,21 +768,36 @@ def clear_stretch_color_attribute(obj):
 
 def toggle_stretch_overlay(objs):
     """
-    Toggles the stretch overlay on every mesh in `objs`.
+    Toggles the stretch overlay on every unique mesh datablock in `objs`.
 
-    Returns (enabled, count) with the same semantics as `toggle_checker`.
-    Meshes without a usable UV layer are skipped when enabling.
+    Handles Edit Mode safely by temporarily switching to Object Mode and
+    restoring the previous mode afterwards.
     """
-    meshes = [
-        obj for obj in (objs or [])
-        if obj is not None and getattr(obj, "type", None) == 'MESH'
-    ]
+    meshes = _dedupe_mesh_objects(objs)
     if not meshes:
         return False, 0
 
-    if any(has_stretch_overlay(obj) for obj in meshes):
-        count = sum(1 for obj in meshes if clear_stretch_color_attribute(obj))
-        return False, count
+    active_obj = getattr(bpy.context, "active_object", None)
+    prev_mode = getattr(active_obj, "mode", 'OBJECT') if active_obj is not None else 'OBJECT'
+    switched = False
+    if prev_mode != 'OBJECT':
+        try:
+            bpy.ops.object.mode_set(mode='OBJECT')
+            switched = True
+        except Exception:
+            switched = False
 
-    count = sum(1 for obj in meshes if apply_stretch_color_attribute(obj))
-    return True, count
+    try:
+        if any(has_stretch_overlay(obj) for obj in meshes):
+            count = sum(1 for obj in meshes if clear_stretch_color_attribute(obj))
+            return False, count
+
+        count = sum(1 for obj in meshes if apply_stretch_color_attribute(obj))
+        return True, count
+    finally:
+        if switched and active_obj is not None:
+            try:
+                bpy.context.view_layer.objects.active = active_obj
+                bpy.ops.object.mode_set(mode=prev_mode)
+            except Exception:
+                pass

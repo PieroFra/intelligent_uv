@@ -22,6 +22,8 @@ becomes a sheet that may still be too curved, and the second round sees a
 smaller problem than the first.
 """
 
+import math
+
 from .distortion import DistortionAnalyzer, _signed_area_2d
 from .utils import angle_between_degrees, loop_uv, polygon_loop_range
 
@@ -79,17 +81,21 @@ def island_stretch_metrics(mesh, uv_layer, mesh_analysis, faces,
             continue
 
         mesh_area = face_areas[fidx] if fidx < len(face_areas) else 0.0
-        if mesh_area <= 1e-12:
+        if not math.isfinite(mesh_area) or mesh_area <= 1e-12:
             continue
 
         start, end = polygon_loop_range(polygons[fidx])
         uvs = []
+        uv_ok = True
         for i in range(start, min(end, loop_count)):
             uv = loop_uv(uv_layer, i)
             if uv is not None:
+                if not (math.isfinite(uv[0]) and math.isfinite(uv[1])):
+                    uv_ok = False
+                    break
                 uvs.append(uv)
 
-        if len(uvs) < 3:
+        if not uv_ok or len(uvs) < 3:
             continue
 
         # The 3D corners in the same order as the UVs; skipping the angle
@@ -104,15 +110,18 @@ def island_stretch_metrics(mesh, uv_layer, mesh_analysis, faces,
             verts_3d = []
 
         uv_area = DistortionAnalyzer._polygon_area_2d(uvs)
-        if uv_area <= 1e-14:
+        if not math.isfinite(uv_area) or uv_area <= 1e-14:
             continue
 
         # Inverted winding: mirrored in UV space, but with area and corner
         # angles preserved, so only the signed area reveals it.
-        if _signed_area_2d(uvs) < -1e-10:
+        signed_area = _signed_area_2d(uvs)
+        if math.isfinite(signed_area) and signed_area < -1e-10:
             flipped_set.add(fidx)
 
-        densities[fidx] = uv_area / mesh_area
+        ratio = uv_area / mesh_area
+        if math.isfinite(ratio):
+            densities[fidx] = ratio
 
         if len(verts_3d) == len(uvs):
             angles_3d = DistortionAnalyzer._corner_angles(verts_3d)

@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.2.1 - 2026-12-15
+
+**Fixed**
+
+- **Checker & Stretch Map hardening (`checker.py`, `operators/check.py`):**
+  - Preserved and restored both `DATA`-linked and `OBJECT`-linked material slots (`iuv_checker_obj_backup`) across linked duplicates without corrupting shared mesh slots.
+  - Replaced invalid `mesh.materials.remove(...)` with `mesh.materials.pop(index=-1)` and padded missing slots before assignment.
+  - Protected single-user materials with `use_fake_user = True` while Checker is active (restored on disable) so materials survive `.blend` save/reload.
+  - Saved and restored previous `color_attributes.active_color` around Stretch Map toggles, deduplicated linked meshes in `toggle_stretch_overlay`, and handled Edit Mode cleanly.
+  - Flushed Edit Mode geometry via `obj.update_from_editmode()` before `Check Mesh` and batch `global_target_density`.
+- **Unwrap, Recovery, Orientation & Distortion hardening (`api.py`, `recovery.py`, `distortion.py`, `orientation.py`, `uv_executor.py`, `mesh_analysis.py`, `operators/external.py`):**
+  - `_reunwrap_island` now uses isolated BMesh face selection inside Edit Mode so prior vertex/edge selections never leak into unrelated islands.
+  - `_repair_accepted` compares global `flipped_after < flipped_before` and guards zero-distortion baselines.
+  - Added `math.isfinite` guards across `recovery.py`, `distortion.py`, and `orientation.py`, clamped `_segment_sets_cross` grid traversal to indexed bounds, and made `world_up_angle` scale-invariant with world-space area weighting.
+  - Enforced exact `respect_pinned_uvs=True` preservation (`0.00` delta) across all post-unwrap passes (`straighten`, `texel_density`, `orientation`, `pack`, `apply_target_coverage`).
+  - Allowed disconnected-quad meshes (0 shared interior edges with valid boundary edges, such as modular panels/decals/foliage cards) to unwrap cleanly instead of blocking analysis.
+  - Preserved `margin` in Blender 4.2 SLIM fallback cascade, flushed Edit Mode on `_edit_mode` exit, and pushed an explicit undo step when modal RizomUV finishes.
+
+**Tests & Benchmarks**
+
+- Added `tests/test_real_world_stress_v120.py` (`13/13` real-world production stress tests + quantitative BEFORE/AFTER benchmark vs Blender Smart UV Project).
+- Full regression: **336/336 checks pass across 58 suites** (`0` failures).
+
 ## 1.2.0 - 2026-12-14
 
 **Added**
