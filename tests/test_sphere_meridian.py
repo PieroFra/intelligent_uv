@@ -207,6 +207,10 @@ def test_sphere_meridian():
         finally:
             if obj.mode != 'OBJECT':
                 bpy.ops.object.mode_set(mode='OBJECT')
+        # Re-fetch after Edit/Object mode switch: Blender 4.2 reallocates
+        # CustomData buffers, leaving the pre-Edit `layer` reference dangling.
+        layer = obj.data.uv_layers.get('MeridianExperiment') or obj.data.uv_layers.active
+        assert layer is not None, 'UV layer mancante dopo unwrap'
         assert all(math.isfinite(x) for item in layer.data for x in item.uv), 'UV non finite'
         assert topology(obj.data) == before, 'Unwrap modifica la topologia'
         assert tuple(e.use_seam for e in obj.data.edges) == mask, 'Unwrap modifica le seam'
