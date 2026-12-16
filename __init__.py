@@ -56,7 +56,7 @@ from .ui import IntelligentUV_OT_ShowInfo, VIEW3D_PT_IntelligentUV
 bl_info = {
     "name": "Intelligent UV Mapping",
     "author": "Pierfrancesco Diodato",
-    "version": (1, 2, 1),
+    "version": (1, 2, 2),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > Intelligent UV",
     "description": "Automatic workflow for intelligent UV mapping.",

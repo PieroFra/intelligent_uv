@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.2 - 2026-12-16
+
+**Improved**
+
+- Torus topology unwrap: smooth-surface planner routing and boundary-cut completion. Organic Torus 48x24 (SLIM): mean angle error 21.0 -> 3.38 deg (Smart UV Project: 7.18 deg), max 30.1 -> 12.0 deg, coverage 34.4% -> 84.5%, 2 islands, 0 flipped faces. Suzanne 7.17 -> 4.52 deg, bevelled prop 3.83 -> 3.24 deg.
+- New suite tests/test_torus_topology_unwrap.py (5 checks).
+
 ## 1.2.1 - 2026-12-15
 
 **Fixed**
