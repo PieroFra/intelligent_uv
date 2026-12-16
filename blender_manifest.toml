@@ -2,7 +2,7 @@ schema_version = "1.0.0"
 
 id = "intelligent_uv"
 version = "1.2.1"
-changelog = "v1.2.1: Real-world hardening & 17 bug fixes from adversarial stress testing (OBJECT-linked material slots, materials.pop, single-user fake_user protection, Stretch Map active_color & Edit Mode support, Check Mesh Edit Mode flush, BMesh face-isolated _reunwrap_island, multi-island flipped-UV acceptance guard, finite/grid-clamped distortion & orientation, pinned-UV lock 0.00 delta, disconnected-panel meshes, and 4.2 SLIM margin fallback). Verified 336/336 checks across 58 suites."
+changelog = "v1.2.1: Real-world hardening, 17 bug fixes, and Torus topology unwrap fix (smooth-surface planner routing + post-split/post-symmetry boundary-cut completion: Organic Torus 48x24 SLIM 20.76 -> 3.38 deg mean distortion, 84.5% coverage; 32x16 Torus 116 -> 2 islands; OBJECT-linked material slots, materials.pop, fake_user protection, Stretch Map active_color & Edit Mode support, BMesh face-isolated _reunwrap_island, multi-island flipped-UV guard, pinned-UV 0.00 delta, disconnected panels, and 4.2 SLIM margin fallback). Verified 341/341 checks across 59 suites."
 name = "Intelligent UV Mapping"
 tagline = "VSA/Curvature Auto-Seams, SLIM Unwrap, Checker QA & UDIM"
 maintainer = "Pierfrancesco Diodato"

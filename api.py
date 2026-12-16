@@ -12,7 +12,7 @@ import time
 import bmesh
 import bpy
 
-from . import auto_params, orientation, preview, recovery, stacking, straighten, symmetry, texture_sets, udim, vsa
+from . import auto_params, orientation, preview, recovery, seam_topology, stacking, straighten, symmetry, texture_sets, udim, vsa
 from .curvature import CurvatureEstimator
 from .distortion import DistortionAnalyzer
 from .island_extraction import IslandExtractor
@@ -181,6 +181,46 @@ def cleanup_failed_uv_layer(state):
     return removed
 
 
+def _complete_region_boundary_cuts(mesh_analysis, seam_plan, report=None):
+    """
+    Joins the boundary loops the planned cuts left open, in place.
+
+    A closed surface cut into several regions can still hand the solver a
+    band with two borders, which no flattening can develop. The completion
+    bridges those loops on the virtual mask without touching the mesh, and
+    the plan is re-partitioned so the caller sees the regions it will unwrap.
+
+    Returns the number of seam edges added.
+    """
+    try:
+        completion = seam_topology.complete_analysis_boundary_cuts(
+            mesh_analysis, seam_plan.is_seam
+        )
+    except Exception as exc:
+        _emit(report, "WARNING", f"Boundary-cut completion failed: {exc}")
+        return 0
+
+    if not completion.added_edges:
+        return 0
+
+    seam_plan.is_seam = list(completion.seam_mask)
+    seam_plan.seam_edges = {
+        i for i, flag in enumerate(seam_plan.is_seam) if flag
+    }
+    region_ids, region_count = SeamPlanner._compute_regions_after_cut(
+        mesh_analysis, seam_plan.is_seam
+    )
+    seam_plan.region_ids = region_ids
+    seam_plan.region_count = region_count
+
+    _emit(
+        report,
+        "INFO",
+        f"Completed {len(completion.added_edges)} boundary-cut seam edges.",
+    )
+    return len(completion.added_edges)
+
+
 def analyze_and_plan(obj, settings, context=None, report=None, mesh_analysis=None, timings_ms=None):
     """
     Runs mesh/material/margin analysis, seam planning, splitting, symmetry,
@@ -273,6 +313,20 @@ def analyze_and_plan(obj, settings, context=None, report=None, mesh_analysis=Non
                 "using the seam planner instead of shape clustering."
                 .format(break_angle, spread)
             )
+        elif (
+            bool(getattr(settings, "auto_parameters", True))
+            and angles
+            and max(angles) < CurvatureEstimator.HARD_EDGE_FLOOR_DEG
+        ):
+            method = 'THRESHOLD'
+            _emit(
+                report,
+                "INFO",
+                "Smooth surface (max dihedral {:.1f} deg below the {:.1f} deg "
+                "hard-edge floor): using the seam planner instead of shape "
+                "clustering."
+                .format(max(angles), CurvatureEstimator.HARD_EDGE_FLOOR_DEG)
+            )
 
     if method == 'VSA' and bool(getattr(settings, "auto_parameters", True)):
         try:
@@ -343,6 +397,9 @@ def analyze_and_plan(obj, settings, context=None, report=None, mesh_analysis=Non
         island_count=max(1, seam_plan.region_count or 1),
     )
 
+    split_added = 0
+    sym_result = None
+
     if method != 'VSA' and bool(getattr(settings, "split_non_developable", True)):
         try:
             added, _split_count, notes = RegionSplitter.split(
@@ -351,6 +408,8 @@ def analyze_and_plan(obj, settings, context=None, report=None, mesh_analysis=Non
         except Exception as exc:
             _emit(report, "WARNING", f"Region splitting failed: {exc}")
             added, notes = 0, []
+
+        split_added = added
 
         for note in notes:
             _emit(report, "INFO", note)
@@ -364,10 +423,11 @@ def analyze_and_plan(obj, settings, context=None, report=None, mesh_analysis=Non
             )
             seam_plan.region_ids = region_ids
             seam_plan.region_count = region_count
+            _complete_region_boundary_cuts(mesh_analysis, seam_plan, report=report)
 
     if bool(getattr(settings, "symmetrize_seams", True)):
         try:
-            symmetry.apply(
+            sym_result = symmetry.apply(
                 mesh_analysis, seam_plan.is_seam, settings,
                 report=report,
                 material_analysis=material_analysis,
@@ -380,6 +440,20 @@ def analyze_and_plan(obj, settings, context=None, report=None, mesh_analysis=Non
             )
             seam_plan.region_ids = region_ids
             seam_plan.region_count = region_count
+            if (
+                (
+                    method != 'VSA'
+                    or bool(getattr(settings, "vsa_resolve_topology", True))
+                )
+                and (
+                    getattr(sym_result, "seams_added", 0)
+                    or getattr(sym_result, "seams_removed", 0)
+                    or split_added
+                )
+            ):
+                _complete_region_boundary_cuts(
+                    mesh_analysis, seam_plan, report=report
+                )
         except Exception as exc:
             _emit(report, "WARNING", f"Symmetry pass failed: {exc}")
 

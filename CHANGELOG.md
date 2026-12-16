@@ -17,11 +17,15 @@
   - Enforced exact `respect_pinned_uvs=True` preservation (`0.00` delta) across all post-unwrap passes (`straighten`, `texel_density`, `orientation`, `pack`, `apply_target_coverage`).
   - Allowed disconnected-quad meshes (0 shared interior edges with valid boundary edges, such as modular panels/decals/foliage cards) to unwrap cleanly instead of blocking analysis.
   - Preserved `margin` in Blender 4.2 SLIM fallback cascade, flushed Edit Mode on `_edit_mode` exit, and pushed an explicit undo step when modal RizomUV finishes.
+- **Torus & closed smooth-surface topology unwrap (`api.py`):**
+  - Routed smooth closed surfaces (`max(angles) < CurvatureEstimator.HARD_EDGE_FLOOR_DEG` with `auto_parameters=True`, after the `break_angle < 12.0` uniform-dihedral check) to the seam planner + `RegionSplitter` instead of shattering into VSA micro-clusters (`32x16` Torus: `116 -> 2` islands, `3.17°` mean distortion, `78.4%` UV coverage, `4x` faster).
+  - Added post-split and post-symmetry `seam_topology.complete_analysis_boundary_cuts` completion so open half-torus tubes receive longitudinal cuts into clean topological disks (`Organic Torus 48x24` SLIM: mean angle distortion `20.76° -> 3.38°` vs Smart UV `7.18°`, max `70.13° -> 12.01°`, UV coverage `53.3% -> 84.5%`, `0` flipped faces, `0` overlaps).
 
 **Tests & Benchmarks**
 
 - Added `tests/test_real_world_stress_v120.py` (`13/13` real-world production stress tests + quantitative BEFORE/AFTER benchmark vs Blender Smart UV Project).
-- Full regression: **336/336 checks pass across 58 suites** (`0` failures).
+- Added `tests/test_torus_topology_unwrap.py` (`5/5` checks covering `48x24` SLIM and `32x16` AUTO torus unwraps, non-symmetric split completion, closed-torus `seam_topology` contract, and native-token hygiene).
+- Full regression: **341/341 checks pass across 59 suites** (`0` failures).
 
 ## 1.2.0 - 2026-12-14
 

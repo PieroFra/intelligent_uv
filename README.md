@@ -41,7 +41,7 @@ https://github.com/user-attachments/assets/c66db9fe-29cb-4989-8cb7-426010e7efd8
 |---|---|
 | **Blender Extensions** | [`v1.2.1`](https://extensions.blender.org/add-ons/intelligent-uv/) native edition on [extensions.blender.org](https://extensions.blender.org/add-ons/intelligent-uv/) |
 | **GitHub Release** | [`v1.2.1`](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.2.1) (`intelligent_uv-1.2.1.zip` full edition with optional RizomUV + `intelligent_uv-1.2.1-nativo-extension.zip`) |
-| **Local Validated** | `v1.2.1` — `336/336` checks pass across `58` suites on Blender `5.2+` (SLIM `11/11`, Checker `6/6`, Flipped UV `5/5`, World Z-Up & Pack `13/13`, Bug Hunt `22/22`, Real-World Stress `13/13`, smoke `14/14`, pipeline `13/13`, UI probe `102` labels `flagged=0`, `G3_NATIVE OK`) |
+| **Local Validated** | `v1.2.1` — `341/341` checks pass across `59` suites on Blender `5.2+` (SLIM `11/11`, Checker `6/6`, Flipped UV `5/5`, World Z-Up & Pack `13/13`, Bug Hunt `22/22`, Real-World Stress `13/13`, Torus Topology `5/5`, smoke `14/14`, pipeline `13/13`, UI probe `102` labels `flagged=0`, `G3_NATIVE OK`) |
 
 ---
 
@@ -60,8 +60,8 @@ If Intelligent UV Mapping saves time in your pipeline, leaving a quick rating or
 
 Two editions are built from the same source. The full edition, which carries
 the optional RizomUV integration, is distributed through GitHub Releases
-(v1.1.0); it is not distributed on Blender Extensions for this version. The
-native edition for Blender Extensions (1.1.0, built by
+(v1.2.1); it is not distributed on Blender Extensions for this version. The
+native edition for Blender Extensions (1.2.1, built by
 `.opencode/scripts/build_extension_native.ps1`)
 physically excludes `rizomuv_bridge.py`, `rizomuv_link.py`,
 `rizomuv_script.py` and `manual_io.py` from the package, strips every
@@ -245,10 +245,10 @@ defaults do not fit.
 
 ## Verification & Status
 
-- Full headless suite (1.2.0): **323/323 passing checks across 57 suites** on
-  Blender 5.2.0 LTS (`RISULTATO passati=323 falliti=0 totale=323`),
-  including SLIM **11/11**, Checker **6/6**, Flipped UV **5/5**, World Z-Up & Pack **13/13**, v1.2.0 bug hunt **22/22**, smoke **14/14**, pipeline **13/13**, and version consistency **4/4**.
-- UI probe (1.2.0): **102 unique static labels measured with `blf.dimensions`
+- Full headless suite (1.2.1): **341/341 passing checks across 59 suites** on
+  Blender 5.2.0 LTS (`RISULTATO passati=341 falliti=0 totale=341`),
+  including SLIM **11/11**, Checker **6/6**, Flipped UV **5/5**, World Z-Up & Pack **13/13**, v1.2.0 bug hunt **22/22**, Real-World Stress **13/13**, Torus Topology **5/5**, smoke **14/14**, pipeline **13/13**, and version consistency **4/4**.
+- UI probe (1.2.1): **102 unique static labels measured with `blf.dimensions`
   (flagged=0)** in Italian and English (`UI_SUMMARY labels=102 flagged=0
   region_width=561 min_safe_width=422`).
 - **G1 Blender 5.2 GUI gate, 2026-12-05**: clean install lifecycle and real
@@ -262,7 +262,7 @@ defaults do not fit.
 - **Native-edition gate (G3)**: `gate_g3_native_install.ps1` installs the
   native (Blender Extensions) ZIP on a clean profile and asserts the extension
   enables, the panel and the run operator register, and no `rizomuv_*` module
-  is present (`G3_NATIVE OK` on 1.0.0). Since 0.39.0 the native build itself
+  is present (`G3_NATIVE OK` on 1.2.1). Since 0.39.0 the native build itself
   also refuses to produce a ZIP unless a forensic scan of every `.py` and `.toml`
   inside it finds zero occurrences of RizomUV, `subprocess`, external-editor or
   external-launcher references.
@@ -285,9 +285,9 @@ Blender). Run it from the repository root with:
 powershell -NoProfile -ExecutionPolicy Bypass -File .opencode\scripts\run_tests.ps1
 ```
 
-Current state: **323 passing checks across 57 suites** (full regression of
-2026-12-14 on Blender 5.2.0 LTS, `RISULTATO passati=323 falliti=0 totale=323`; smoke
-14/14, pipeline 13/13, v1.2.0 bug hunt 22/22, version guard 4/4). The suite covers registration,
+Current state: **341 passing checks across 59 suites** (full regression of
+2026-12-16 on Blender 5.2.0 LTS, `RISULTATO passati=341 falliti=0 totale=341`; smoke
+14/14, pipeline 13/13, v1.2.0 bug hunt 22/22, real-world stress 13/13, torus topology 5/5, version guard 4/4). The suite covers registration,
 properties, the seam pipeline, UV layout, `api.py`, UDIM packing, UV layer
 ownership, validation and the diagnostic operators; RizomUV integration
 remains uncovered headless because it needs the external program installed.

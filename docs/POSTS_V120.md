@@ -20,7 +20,8 @@ I originally built it to stop doing repetitive seam-marking and texel density cl
 It also keeps curvature-based VSA clustering, global texel density normalization, single-material and multi-material UDIM packing, and a headless Python API (`api.run_pipeline`).
 
 Quick before/after benchmark vs default Blender Smart UV Project (headless on Blender 5.2+):
-- **Suzanne (500 faces, SLIM):** mean angle distortion `7.17° -> 5.24°` (-27%), max distortion `69.5° -> 59.3°`, UV coverage `35.9% -> 59.5%`, `0` flipped faces.
+- **Organic Torus (1152 faces, SLIM):** mean angle distortion `7.18° -> 3.38°` (-53%, max `30.08° -> 12.01°`), UV coverage `34.4% -> 84.5%`, `2` disk islands, `0` flipped faces.
+- **Suzanne (500 faces, SLIM):** mean angle distortion `7.17° -> 4.52°` (-37%), max distortion `69.53° -> 59.27°`, UV coverage `35.9% -> 64.4%`, `0` flipped faces.
 - **Bevelled hard-surface prop (World Z-Up):** mean angle distortion `3.83° -> 3.24°`, UV coverage `63.6% -> 75.6%`, `0` flipped faces.
 - **Multi-material architectural panels (5 disconnected panels):** UV coverage `53.4% -> 66.7%`, `0.00°` distortion, all 5 slots (including empty slots and OBJECT-linked slots) restored cleanly after Checker toggle.
 
@@ -28,7 +29,7 @@ Links:
 - Blender Extensions (free, approved): https://extensions.blender.org/add-ons/intelligent-uv/
 - GitHub (source, tests, full edition with optional RizomUV bridge): https://github.com/PieroFra/intelligent_uv
 
-Everything is tested with 336 headless checks across 58 suites (including non-manifold, degenerate, negative-scale, 8-UV-cap, pinned UVs, and UDIM stress tests) on Blender 4.2 LTS and 5.2 LTS. If you try it on messy real-world meshes and hit edge cases, let me know here or open an issue on GitHub. Also, if it saves you time, a quick review on Blender Extensions helps a lot since it currently sits at 0 reviews.
+Everything is tested with 341 headless checks across 59 suites (including non-manifold, degenerate, negative-scale, 8-UV-cap, pinned UVs, torus topology, and UDIM stress tests) on Blender 4.2 LTS and 5.2 LTS. If you try it on messy real-world meshes and hit edge cases, let me know here or open an issue on GitHub. Also, if it saves you time, a quick review on Blender Extensions helps a lot since it currently sits at 0 reviews.
 
 ---
 
@@ -57,7 +58,8 @@ I am sharing **Intelligent UV Mapping v1.2.1**, a free, open-source (`GPL-3.0-or
 - Optional RizomUV bridge available in the GitHub release edition
 
 ### Benchmark (Before: Blender Smart UV Project vs After: Intelligent UV v1.2.1)
-- **Suzanne (500 faces, SLIM):** mean angle distortion `7.17° -> 5.24°` (-27%), max `69.5° -> 59.3°`, UV coverage `35.9% -> 59.5%`, `0` flipped faces.
+- **Organic Torus (1152 faces, SLIM):** mean angle distortion `7.18° -> 3.38°` (-53%), max `30.08° -> 12.01°`, UV coverage `34.4% -> 84.5%`, `2` disk islands, `0` flipped faces.
+- **Suzanne (500 faces, SLIM):** mean angle distortion `7.17° -> 4.52°` (-37%), max `69.53° -> 59.27°`, UV coverage `35.9% -> 64.4%`, `0` flipped faces.
 - **Bevelled Prop (Hard Surface, World Z-Up):** mean angle distortion `3.83° -> 3.24°`, UV coverage `63.6% -> 75.6%`, `0` flipped faces.
 - **Multi-Material Arch Panels (5 disconnected panels):** UV coverage `53.4% -> 66.7%`, `0.00°` distortion.
 
@@ -65,4 +67,4 @@ I am sharing **Intelligent UV Mapping v1.2.1**, a free, open-source (`GPL-3.0-or
 - **Blender Extensions (Recommended):** https://extensions.blender.org/add-ons/intelligent-uv/
 - **GitHub Repository & Release v1.2.1:** https://github.com/PieroFra/intelligent_uv/releases/tag/v1.2.1
 
-Tested across 58 automated suites (336 headless checks including real-world stress tests) on Blender 4.2 LTS and 5.2 LTS (Windows & Linux CI). Feedback, bug reports on tricky meshes, and reviews on Blender Extensions are very welcome!
+Tested across 59 automated suites (341 headless checks including real-world stress tests) on Blender 4.2 LTS and 5.2 LTS (Windows & Linux CI). Feedback, bug reports on tricky meshes, and reviews on Blender Extensions are very welcome!
