@@ -112,6 +112,19 @@ PRESET_KEYS = (
     "uv_layer_name",
     "uv_layer_mode",
     "backup_uv_layer",
+    # v1.3.0 Hard-Surface, Physical TD, Bitmask Pack, Strip & UDIM rules
+    "hard_surface_tubular",
+    "respect_sharp_edges",
+    "td_mode",
+    "td_unit",
+    "td_target_px_m",
+    "linked_td_policy",
+    "allow_udim_overflow",
+    "pack_engine",
+    "pack_grid_size",
+    "straighten_mode",
+    "udim_auto_spill",
+    "udim_material_rules",
 )
 
 # ---------------------------------------------------------------------------

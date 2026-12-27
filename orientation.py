@@ -490,3 +490,56 @@ def orient_islands(mesh, uv_layer, island_analysis, min_gain=0.02,
         )
 
     return result
+
+
+def candidate_pack_angles(points, rotation_mode='ANY', concavity=1.0):
+    """
+    Returns candidate rotation angles (radians) for concave bitmask packing.
+
+    - 'NONE': [0.0]
+    - 'AXIS_ALIGNED': [0.0, pi]
+    - 'CARDINAL': [0.0, pi/2, pi, 3*pi/2]
+    - 'ANY': 16 angles when concavity < 0.65 else 8 angles, guided by
+      `min_area_angle(points)` so the minimal-bounding angle is tried first.
+    """
+    mode = str(rotation_mode or 'ANY').upper()
+    if mode == 'NONE':
+        return [0.0]
+    if mode == 'AXIS_ALIGNED':
+        return [0.0, math.pi]
+    if mode == 'CARDINAL':
+        return [0.0, 0.5 * math.pi, math.pi, 1.5 * math.pi]
+
+    base_angle = 0.0
+    if points and len(points) >= 3:
+        try:
+            base_angle = float(min_area_angle(points)[0])
+            if not math.isfinite(base_angle):
+                base_angle = 0.0
+        except Exception:
+            base_angle = 0.0
+
+    try:
+        conc = float(concavity)
+    except (TypeError, ValueError):
+        conc = 1.0
+
+    steps = 16 if conc < 0.65 else 8
+    step_rad = (2.0 * math.pi) / float(steps)
+
+    raw = [base_angle + i * step_rad for i in range(steps)]
+    # Also include 0.0 if not already close so unrotated alignment is tested.
+    raw.append(0.0)
+
+    angles = []
+    two_pi = 2.0 * math.pi
+    for ang in raw:
+        norm = ang % two_pi
+        if not any(
+            min(abs(norm - prev), two_pi - abs(norm - prev)) <= 1e-6
+            for prev in angles
+        ):
+            angles.append(norm)
+
+    return angles
+

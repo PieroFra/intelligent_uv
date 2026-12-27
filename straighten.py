@@ -379,22 +379,242 @@ def _straighten_island(mesh, uv_layer, faces):
     return None
 
 
+def rectify_strip(mesh, uv_layer, faces, target_height=None):
+    """
+    Rectifies a quad strip (including tapered or curved strips) using
+    cumulative 3D arc-length U parameterization and uniform V per ring.
+
+    Returns None on success or an error string when the island cannot be
+    parameterized as a quad grid strip.
+    """
+    if mesh is None or uv_layer is None or not faces or len(faces) < 2:
+        return "strip requires at least 2 quad faces"
+
+    records = _build_quad_records(mesh, faces)
+    if records is None:
+        return "island is not all-quads"
+
+    interior, ok = _build_interior_adjacency(records)
+    if not ok:
+        return "non-manifold or over-connected interior edges"
+
+    assigned = _assign_grid(records, interior)
+    if assigned is None:
+        return "quad grid detection failed (orientation conflict or not edge-connected)"
+
+    frame = _original_uv_frame(mesh, uv_layer, records)
+    if frame is None:
+        return "unreadable original UVs"
+
+    old_area, old_min_u, old_min_v = frame
+    if old_area <= 1e-12:
+        return "zero-area original UV layout"
+
+    i_vals = [cell[0] for cell in assigned.values()]
+    j_vals = [cell[1] for cell in assigned.values()]
+    i_min, i_max = min(i_vals), max(i_vals)
+    j_min, j_max = min(j_vals), max(j_vals)
+    ni = i_max - i_min + 1
+    nj = j_max - j_min + 1
+
+    u_is_i = ni >= nj
+    n_u = ni if u_is_i else nj
+    n_v = nj if u_is_i else ni
+
+    vertices = mesh.vertices
+    u_steps = [[] for _ in range(n_u)]
+    v_lengths = []
+
+    for fidx, (i, j, origin, flip) in assigned.items():
+        verts = records[fidx]["verts"]
+        off = _slot_offsets(origin, flip)
+        ci = i - i_min
+        cj = j - j_min
+        col = ci if u_is_i else cj
+
+        for slot in range(4):
+            c0 = off[slot]
+            c1 = off[(slot + 1) % 4]
+            d_i = c1[0] - c0[0]
+            d_j = c1[1] - c0[1]
+            if d_i == 0 and d_j == 0:
+                continue
+
+            va = vertices[verts[slot]].co
+            vb = vertices[verts[(slot + 1) % 4]].co
+            length = float((va - vb).length)
+
+            d_u = d_i if u_is_i else d_j
+            d_v = d_j if u_is_i else d_i
+            if d_u != 0 and d_v == 0:
+                if 0 <= col < n_u:
+                    u_steps[col].append(length)
+            elif d_v != 0 and d_u == 0:
+                v_lengths.append(length)
+
+    if not v_lengths or any(not bucket for bucket in u_steps):
+        return "degenerate strip axes"
+
+    u_cum = [0.0]
+    for bucket in u_steps:
+        step_len = sum(bucket) / float(len(bucket))
+        if step_len <= 1e-12:
+            return "zero-length strip step"
+        u_cum.append(u_cum[-1] + step_len)
+
+    mean_v_step = sum(v_lengths) / float(len(v_lengths))
+    if mean_v_step <= 1e-12:
+        return "zero-width strip cross-section"
+
+    total_u = u_cum[-1]
+    total_v = float(n_v) * mean_v_step
+    if total_u <= 1e-12 or total_v <= 1e-12:
+        return "degenerate strip extent"
+
+    if target_height is not None and float(target_height) > 1e-9:
+        scale = float(target_height) / total_v
+    else:
+        scale = math.sqrt(old_area / (total_u * total_v))
+
+    if not math.isfinite(scale) or scale <= 1e-12:
+        return "non-finite strip scale"
+
+    for fidx, (i, j, origin, flip) in assigned.items():
+        rec = records[fidx]
+        off = _slot_offsets(origin, flip)
+        ci = i - i_min
+        cj = j - j_min
+        start = rec["loop_start"]
+        for slot in range(4):
+            gi = ci + off[slot][0]
+            gj = cj + off[slot][1]
+            u_idx = gi if u_is_i else gj
+            v_idx = gj if u_is_i else gi
+            u = old_min_u + u_cum[u_idx] * scale
+            v = old_min_v + (float(v_idx) * mean_v_step) * scale
+            if not set_loop_uv(uv_layer, start + slot, u, v):
+                return "failed to write UVs"
+
+    return None
+
+
+def align_boundary_edges(mesh, uv_layer, faces, max_angle_deg=10.0):
+    """
+    Rotates and/or snaps near-horizontal and near-vertical boundary UV edges
+    (within `max_angle_deg` of the U/V axes) on generic polygonal islands.
+
+    Returns True when any UV coordinates were modified.
+    """
+    if mesh is None or uv_layer is None or not faces:
+        return False
+
+    try:
+        max_ang = max(0.5, min(45.0, float(max_angle_deg)))
+    except (TypeError, ValueError):
+        max_ang = 10.0
+
+    polygons = mesh.polygons
+    loop_count = len(mesh.loops)
+
+    # Collect loops, UV coordinates, and mesh edge occurrences within `faces`.
+    face_loops = []
+    edge_uses = {}
+    all_pts = []
+    all_loop_indices = []
+
+    for fidx in faces:
+        if not (0 <= fidx < len(polygons)):
+            continue
+        start, end = polygon_loop_range(polygons[fidx])
+        fl = []
+        for li in range(start, min(end, loop_count)):
+            uv = loop_uv(uv_layer, li)
+            if uv is None or not (math.isfinite(uv[0]) and math.isfinite(uv[1])):
+                fl = []
+                break
+            eidx = loop_edge_index(mesh.loops[li])
+            fl.append((li, eidx, uv))
+        if len(fl) < 3:
+            continue
+        face_loops.append(fl)
+        for idx, (li, eidx, uv) in enumerate(fl):
+            all_pts.append(uv)
+            all_loop_indices.append(li)
+            if eidx >= 0:
+                nxt_li, _, nxt_uv = fl[(idx + 1) % len(fl)]
+                edge_uses.setdefault(eidx, []).append((li, nxt_li, uv, nxt_uv))
+
+    if not face_loops or not all_pts:
+        return False
+
+    # Boundary UV segments: edges appearing only once in this island
+    boundary_segs = [
+        entries[0] for entries in edge_uses.values() if len(entries) == 1
+    ]
+    if not boundary_segs:
+        return False
+
+    max_rad = math.radians(max_ang)
+    weighted_delta = 0.0
+    total_w = 0.0
+
+    for _li0, _li1, (u0, v0), (u1, v1) in boundary_segs:
+        du = u1 - u0
+        dv = v1 - v0
+        length = math.hypot(du, dv)
+        if length <= 1e-9:
+            continue
+        ang = math.atan2(dv, du)
+        nearest_cardinal = round(ang / (0.5 * math.pi)) * (0.5 * math.pi)
+        delta = nearest_cardinal - ang
+        # Wrap to [-pi, pi]
+        delta = math.atan2(math.sin(delta), math.cos(delta))
+        if abs(delta) <= max_rad:
+            weighted_delta += delta * length
+            total_w += length
+
+    if total_w <= 1e-12:
+        return False
+
+    rot_angle = weighted_delta / total_w
+    if abs(rot_angle) <= 1e-6:
+        return False
+
+    cx = sum(p[0] for p in all_pts) / float(len(all_pts))
+    cy = sum(p[1] for p in all_pts) / float(len(all_pts))
+    cos_a = math.cos(rot_angle)
+    sin_a = math.sin(rot_angle)
+
+    changed = False
+    for li, (pu, pv) in zip(all_loop_indices, all_pts):
+        ox, oy = pu - cx, pv - cy
+        nu = cx + ox * cos_a - oy * sin_a
+        nv = cy + ox * sin_a + oy * cos_a
+        if set_loop_uv(uv_layer, li, nu, nv):
+            changed = True
+
+    return changed
+
+
 # =============================================================================
 # ENTRY POINT
 # =============================================================================
 
-def straighten_islands(mesh, uv_layer, island_analysis, report=None):
+def straighten_islands(mesh, uv_layer, island_analysis, report=None,
+                       mode='GRID', align_angle_deg=10.0):
     """
-    Re-lays every detectable quad-grid island of `island_analysis` onto a
-    planar UV grid.
+    Re-lays detectable islands of `island_analysis` in UV space.
 
-    Islands with fewer than 6 faces, any non-quad face, a topology that fails
-    grid detection, or a grid whose spacing is tapered beyond 25% along an axis
-    are skipped untouched. Per island the mean 3D edge
-    lengths along each grid axis set the cell aspect ratio, and the result is
-    uniformly scaled to the original island UV area (scale preservation) and
-    anchored to the original island bounding box. Overlap is impossible by
-    construction: every quad owns a distinct grid cell.
+    When `mode='GRID'` (default):
+    Re-lays every detectable quad-grid island onto a planar UV grid. Islands
+    with fewer than 6 faces, any non-quad face, a topology that fails grid
+    detection, or a grid whose spacing is tapered beyond 25% along an axis are
+    skipped untouched.
+
+    When `mode='TRIM_STRIP'`:
+    Uses arc-length U / uniform V rectification (`rectify_strip`) so tapered
+    and curved quad strips straighten cleanly, and falls back to
+    `align_boundary_edges` (`±align_angle_deg`) on general polygonal islands.
 
     `report`, when callable, receives one message string per info/warning line.
 
@@ -410,6 +630,7 @@ def straighten_islands(mesh, uv_layer, island_analysis, report=None):
             report(result.warnings[-1])
         return result
 
+    straighten_mode = str(mode or 'GRID').upper()
     islands = getattr(island_analysis, "islands", None) or []
 
     for island in islands:
@@ -418,6 +639,43 @@ def straighten_islands(mesh, uv_layer, island_analysis, report=None):
 
         island_id = island.get("id", "?")
         faces = island.get("faces") or []
+
+        if straighten_mode == 'TRIM_STRIP':
+            if len(faces) < 2:
+                result.skipped_count += 1
+                result.warnings.append(
+                    f"Island {island_id}: skipped ({len(faces)} faces, minimum is 2)."
+                )
+                continue
+
+            try:
+                error = rectify_strip(mesh, uv_layer, faces)
+            except Exception as exc:
+                error = f"unexpected error: {exc}"
+
+            if error is None:
+                result.straightened_count += 1
+                result.info.append(
+                    f"Island {island_id}: rectified strip (arc-length U)."
+                )
+                continue
+
+            try:
+                aligned = align_boundary_edges(
+                    mesh, uv_layer, faces, max_angle_deg=align_angle_deg
+                )
+            except Exception:
+                aligned = False
+
+            if aligned:
+                result.straightened_count += 1
+                result.info.append(
+                    f"Island {island_id}: aligned boundary edges."
+                )
+            else:
+                result.skipped_count += 1
+                result.warnings.append(f"Island {island_id}: skipped ({error}).")
+            continue
 
         if len(faces) < 6:
             result.skipped_count += 1

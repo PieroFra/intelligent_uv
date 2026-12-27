@@ -40,6 +40,8 @@ import bpy
 
 from .operators import (
     PREVIEW_CLASSES,
+    TEXEL_CLASSES,
+    TRIM_CLASSES,
     IntelligentUV_OT_Check,
     IntelligentUV_OT_Diagnose,
     IntelligentUV_OT_MarkSeams,
@@ -51,12 +53,13 @@ from .operators import (
 from .manual_io import MANUAL_IO_CLASSES
 from .presets import PRESET_CLASSES
 from .properties import IntelligentUVProperties
+from .trimsheet import IntelligentUV_TrimBandItem
 from .ui import IntelligentUV_OT_ShowInfo, VIEW3D_PT_IntelligentUV
 
 bl_info = {
     "name": "Intelligent UV Mapping",
     "author": "Pierfrancesco Diodato",
-    "version": (1, 2, 2),
+    "version": (1, 3, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > Intelligent UV",
     "description": "Automatic workflow for intelligent UV mapping.",
@@ -65,8 +68,9 @@ bl_info = {
 
 # PropertyGroup first: the Scene pointer depends on it being registered.
 CLASSES = (
+    IntelligentUV_TrimBandItem,
     IntelligentUVProperties,
-) + PRESET_CLASSES + MANUAL_IO_CLASSES + PREVIEW_CLASSES + (
+) + PRESET_CLASSES + MANUAL_IO_CLASSES + PREVIEW_CLASSES + TEXEL_CLASSES + TRIM_CLASSES + (
     IntelligentUV_OT_Run,
     IntelligentUV_OT_ResetState,
     IntelligentUV_OT_MarkSeams,

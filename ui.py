@@ -19,11 +19,18 @@ from .operators import (
     IntelligentUV_OT_DiscardPreview,
     IntelligentUV_OT_Preview,
     IntelligentUV_OT_Diagnose,
+    IntelligentUV_OT_GetTexelDensity,
     IntelligentUV_OT_ResetState,
     IntelligentUV_OT_MarkSeams,
     IntelligentUV_OT_Run,
+    IntelligentUV_OT_SetTexelDensity,
     IntelligentUV_OT_ToggleChecker,
     IntelligentUV_OT_ToggleStretchMap,
+    IntelligentUV_OT_AddTrimBand,
+    IntelligentUV_OT_RemoveTrimBand,
+    IntelligentUV_OT_LoadTrimsheetSVG,
+    IntelligentUV_OT_FitToTrimsheet,
+    draw_active_trim_band,
 )
 from .manual_io import (
     IntelligentUV_OT_ExportFBX,
@@ -352,7 +359,7 @@ class VIEW3D_PT_IntelligentUV(bpy.types.Panel):
         if settings.texture_resolution_mode == 'CUSTOM':
             col.prop(settings, "custom_texture_resolution", text="Pixels")
 
-        if settings.seam_method == 'VSA':
+        if settings.seam_method in ('VSA', 'HYBRID_HS'):
             col.prop(settings, "vsa_target_clusters", text="Target Islands")
             sub = col.row()
             sub.enabled = settings.vsa_target_clusters == 0
@@ -417,7 +424,7 @@ class VIEW3D_PT_IntelligentUV(bpy.types.Panel):
         col = box.column(align=True)
         col.prop(settings, "seam_method", text="Method")
 
-        if settings.seam_method == 'VSA':
+        if settings.seam_method in ('VSA', 'HYBRID_HS'):
             col.prop(settings, "auto_parameters")
             sub = col.column(align=True)
             sub.enabled = not settings.auto_parameters
@@ -428,6 +435,7 @@ class VIEW3D_PT_IntelligentUV(bpy.types.Panel):
             col.prop(settings, "vsa_area_weighted")
             col.prop(settings, "vsa_resolve_topology")
             col.prop(settings, "vsa_merge_clusters")
+            col.prop(settings, "hard_surface_tubular")
         else:
             col.prop(settings, "auto_curvature_threshold")
             col.prop(settings, "concave_seam_bias", text="Prefer Concave")
@@ -444,6 +452,7 @@ class VIEW3D_PT_IntelligentUV(bpy.types.Panel):
                 col.prop(settings, "min_seam_edge_length", text="Min Edge Length")
 
         col.separator()
+        col.prop(settings, "respect_sharp_edges")
         col.prop(settings, "symmetrize_seams")
         if settings.symmetrize_seams:
             col.prop(settings, "symmetry_min_coverage", text="Threshold")
@@ -469,18 +478,41 @@ class VIEW3D_PT_IntelligentUV(bpy.types.Panel):
         # default to True, so without a field there is no way to turn them off.
         col.prop(settings, "distortion_relief_cuts", text="Relief Cuts")
         col.prop(settings, "straighten_quad_strips", text="Straighten Strips")
+        if settings.straighten_quad_strips:
+            col.prop(settings, "straighten_mode", text="Strip Mode")
         col.prop(settings, "use_subsurf_data")
         col.prop(settings, "texture_sets")
         col.prop(settings, "use_udim")
         if settings.use_udim:
             col.prop(settings, "udim_max_tiles", text="Max Tiles")
+            col.prop(settings, "udim_auto_spill")
+            col.prop(settings, "udim_material_rules", text="Tile Rules")
         col.prop(settings, "orient_islands")
         if settings.orient_islands:
             col.prop(settings, "orient_mode", text="Orient To")
+        col.prop(settings, "pack_engine", text="Pack Engine")
+        if settings.pack_engine != 'BLENDER':
+            col.prop(settings, "pack_grid_size", text="Pack Grid")
         col.prop(settings, "pack_rotation_mode", text="Pack Rotate")
         col.prop(settings, "respect_pinned_uvs")
         col.prop(settings, "stack_duplicates")
         col.prop(settings, "normalize_texel_density")
+        col.prop(settings, "td_mode", text="TD Mode")
+        if settings.td_mode == 'TARGET_PX_M':
+            row_td = col.row(align=True)
+            row_td.prop(settings, "td_target_px_m", text="Target TD")
+            row_td.prop(settings, "td_unit", text="")
+            row_td_ops = col.row(align=True)
+            row_td_ops.operator(
+                IntelligentUV_OT_GetTexelDensity.bl_idname,
+                text="Get TD", icon='EYEDROPPER',
+            )
+            row_td_ops.operator(
+                IntelligentUV_OT_SetTexelDensity.bl_idname,
+                text="Set TD", icon='CHECKMARK',
+            )
+            col.prop(settings, "allow_udim_overflow")
+        col.prop(settings, "linked_td_policy", text="Linked TD")
         col.prop(settings, "auto_island_margin")
         if not settings.auto_island_margin:
             col.prop(settings, "island_margin", text="Margin")
@@ -531,6 +563,32 @@ class VIEW3D_PT_IntelligentUV(bpy.types.Panel):
             col.label(text=target_label, icon='GROUP_UVS')
         col.prop(settings, "report_distortion")
         col.prop(settings, "check_overlaps")
+
+        box = layout.box()
+        box.label(text="Trimsheet", icon='SNAP_GRID')
+        row = box.row()
+        row.template_list(
+            "INTELLIGENT_UV_UL_trim_bands",
+            "",
+            settings,
+            "trim_bands",
+            settings,
+            "trim_active_index",
+            rows=3,
+        )
+        col_list = row.column(align=True)
+        col_list.operator(IntelligentUV_OT_AddTrimBand.bl_idname, text="", icon='ADD')
+        col_list.operator(IntelligentUV_OT_RemoveTrimBand.bl_idname, text="", icon='REMOVE')
+        draw_active_trim_band(box, settings)
+        row_trim_ops = box.row(align=True)
+        row_trim_ops.operator(
+            IntelligentUV_OT_LoadTrimsheetSVG.bl_idname,
+            text="Load SVG/JSON", icon='FILEBROWSER',
+        )
+        row_trim_ops.operator(
+            IntelligentUV_OT_FitToTrimsheet.bl_idname,
+            text="Fit Trim", icon='UV_SYNC_SELECT',
+        )
 
         box = layout.box()
         box.label(text="Tools", icon='TOOL_SETTINGS')

@@ -7,6 +7,8 @@ User-facing settings for the add-on.
 
 import bpy
 
+from .trimsheet import IntelligentUV_TrimBandItem
+
 
 _UV_LAYER_ENUM_CACHE = []
 
@@ -473,6 +475,8 @@ class IntelligentUVProperties(bpy.types.PropertyGroup):
             ('VSA', "Shape Clustering",
              "Grow faces into near-flat clusters and cut along their borders, "
              "then open any cluster that is topologically not a disc"),
+            ('HYBRID_HS', "Hard-Surface Hybrid",
+             "Quad-ring tubular spine, chamfer grouping, and VSA clustering"),
         ],
         default='VSA',
     )
@@ -763,6 +767,125 @@ class IntelligentUVProperties(bpy.types.PropertyGroup):
             "Process every selected mesh object instead of just the active one."
         ),
         default=False,
+    )
+
+    # v1.3.0 Hard-Surface, Texel Density (px/m), Bitmask Pack, Strip & Trimsheet
+    hard_surface_tubular: bpy.props.BoolProperty(
+        name="Tubular Spine Seams",
+        description=(
+            "Detect quad-ring tubes and route longitudinal seams along hidden "
+            "concavity and bend spines"
+        ),
+        default=True,
+    )
+
+    respect_sharp_edges: bpy.props.BoolProperty(
+        name="Respect Sharp Edges",
+        description="Seed UV seams along marked sharp edges",
+        default=False,
+    )
+
+    td_mode: bpy.props.EnumProperty(
+        name="Texel Density Mode",
+        description="How texel density is normalized across islands",
+        items=[
+            ('RELATIVE', "Relative", "Normalize islands to a shared relative density"),
+            ('TARGET_PX_M', "Target px/m", "Scale islands to an explicit physical texel density"),
+        ],
+        default='RELATIVE',
+    )
+
+    td_unit: bpy.props.EnumProperty(
+        name="TD Unit",
+        description="Physical unit used for target texel density",
+        items=[
+            ('PX_M', "px/m", "Pixels per meter"),
+            ('PX_CM', "px/cm", "Pixels per centimeter"),
+        ],
+        default='PX_M',
+    )
+
+    td_target_px_m: bpy.props.FloatProperty(
+        name="Target Texel Density",
+        description="Target physical texel density (px/m or px/cm)",
+        default=512.0,
+        min=1.0,
+        max=65536.0,
+    )
+
+    linked_td_policy: bpy.props.EnumProperty(
+        name="Linked Mesh TD Policy",
+        description="Instance selection policy for linked mesh datablocks during batch TD",
+        items=[
+            ('FIRST_INSTANCE', "First Instance", "Use the first instance encountered"),
+            ('MAX_SCALE_INSTANCE', "Max Scale", "Use the instance with the largest world area"),
+            ('ACTIVE_INSTANCE', "Active Object", "Use the active object when it shares the mesh"),
+            ('AVERAGE_INSTANCES', "Average", "Average world area across linked instances"),
+        ],
+        default='FIRST_INSTANCE',
+    )
+
+    allow_udim_overflow: bpy.props.BoolProperty(
+        name="Auto UDIM on TD Overflow",
+        description="Automatically spill onto extra UDIM tiles when target px/m exceeds one tile",
+        default=False,
+    )
+
+    pack_engine: bpy.props.EnumProperty(
+        name="Pack Engine",
+        description="Packing engine used to arrange UV islands",
+        items=[
+            ('AUTO', "Auto", "Use Blender native packer with bitmask fallback headless"),
+            ('BLENDER', "Blender Native", "Always use Blender's native pack operator"),
+            ('BITMASK', "Bitmask Concave", "Use the pure-NumPy bitmask concave packer"),
+        ],
+        default='AUTO',
+    )
+
+    pack_grid_size: bpy.props.EnumProperty(
+        name="Pack Grid",
+        description="Raster grid resolution for the bitmask concave packer",
+        items=[
+            ('256', "256", "Fast 256x256 bitmask grid"),
+            ('512', "512", "Balanced 512x512 bitmask grid"),
+            ('1024', "1024", "High-precision 1024x1024 bitmask grid"),
+        ],
+        default='512',
+    )
+
+    straighten_mode: bpy.props.EnumProperty(
+        name="Straighten Mode",
+        description="Algorithm used when straightening quad strips",
+        items=[
+            ('GRID', "Uniform Grid", "Uniform rectangular grid rectification"),
+            ('TRIM_STRIP', "Trim Strip (Arc-Length)", "Arc-length U and uniform V for tapered/curved strips"),
+        ],
+        default='GRID',
+    )
+
+    udim_auto_spill: bpy.props.BoolProperty(
+        name="Auto-Spill Full Tiles",
+        description="Automatically spill overflow islands onto extra UDIM tiles",
+        default=False,
+    )
+
+    udim_material_rules: bpy.props.StringProperty(
+        name="UDIM Material Rules",
+        description="Optional JSON rules (PIN_TILE, GROUP_TOGETHER, ISOLATE)",
+        default="",
+    )
+
+    trim_bands: bpy.props.CollectionProperty(
+        name="Trim Bands",
+        description="Trimsheet band rectangles for UV fitting",
+        type=IntelligentUV_TrimBandItem,
+    )
+
+    trim_active_index: bpy.props.IntProperty(
+        name="Active Trim Band",
+        description="Index of the selected trimsheet band",
+        default=0,
+        min=0,
     )
 
     # RizomUV Engine Settings

@@ -1,22 +1,23 @@
 # Intelligent UV Mapping: Blender Add-on
 
 [![Blender](https://img.shields.io/badge/Blender-4.2%20LTS%20%E2%80%94%205.2%2B-blueviolet)](https://www.blender.org)
-[![Version](https://img.shields.io/badge/version-1.2.2-brightgreen)](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.2.2)
+[![Version](https://img.shields.io/badge/version-1.3.0-brightgreen)](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.3.0)
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-blue)](LICENSE)
 [![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/PieroFra/badge.svg)](https://hub.xerj.org/contributors/PieroFra)
 [![Downloads](https://img.shields.io/github/downloads/PieroFra/intelligent_uv/total?label=downloads)](https://github.com/PieroFra/intelligent_uv/releases)
 
-Automated UV unwrapping for Blender: curvature-driven seam planning, island
-merging, texel density normalization, and an optional bridge to RizomUV.
+Automated UV unwrapping for Blender: curvature-driven and hard-surface seam
+planning, island merging, physical `px/m` texel density equalization, bitmask
+concave packing, trimsheet fitting, and an optional bridge to RizomUV.
 
-Version 1.2.2 · targets Blender 4.2+ · tested against Blender 5.2 LTS  
+Version 1.3.0 · targets Blender 4.2+ · tested against Blender 5.2 LTS  
 Author: Pierfrancesco Diodato · License: GPL-3.0-or-later
 
 ## Quick Install
 
 - **Recommended Blender Version:** **Blender 5.2 LTS** (tested locally) · **Minimum:** **Blender 4.2 LTS** (`blender_manifest.toml`).
 
-1. Download **`intelligent_uv-1.2.2.zip`** (full edition with optional RizomUV bridge) or **`intelligent_uv-1.2.2-nativo-extension.zip`** (Blender-only native edition) from the [v1.2.2 GitHub Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.2.2).
+1. Download **`intelligent_uv-1.3.0.zip`** (full edition with optional RizomUV bridge) or **`intelligent_uv-1.3.0-nativo-extension.zip`** (Blender-only native edition) from the [v1.3.0 GitHub Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.3.0).
 2. In Blender, open **Edit > Preferences > Add-ons > Install from Disk...** (legacy ZIP) or **Edit > Preferences > Get Extensions > Install from Disk...** (native extension ZIP).
 3. Enable **Intelligent UV Mapping** and open **3D Viewport > Sidebar (`N`) > Intelligent UV**.
 4. **Reinstall note:** restart Blender before overwriting an active install so `Scene.intelligent_uv_settings` is never live during reload.
@@ -25,7 +26,7 @@ Author: Pierfrancesco Diodato · License: GPL-3.0-or-later
 
 https://github.com/user-attachments/assets/c66db9fe-29cb-4989-8cb7-426010e7efd8
 
-[Download the v1.2.2 Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.2.2) · Credits: *Damaged Helmet* by `theblueturtle_` (CC-BY 4.0)
+[Download the v1.3.0 Release](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.3.0) · Credits: *Damaged Helmet* by `theblueturtle_` (CC-BY 4.0)
 
 ## Concrete Example of the Result
 
@@ -39,11 +40,18 @@ https://github.com/user-attachments/assets/c66db9fe-29cb-4989-8cb7-426010e7efd8
 
 | Channel | Status |
 |---|---|
-| **Blender Extensions** | [`v1.2.2`](https://extensions.blender.org/add-ons/intelligent-uv/) native edition on [extensions.blender.org](https://extensions.blender.org/add-ons/intelligent-uv/) |
-| **GitHub Release** | [`v1.2.2`](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.2.2) (`intelligent_uv-1.2.2.zip` full edition with optional RizomUV + `intelligent_uv-1.2.2-nativo-extension.zip`) |
-| **Local Validated** | `v1.2.2` — `341/341` checks pass across `59` suites on Blender `5.2+` (SLIM `11/11`, Checker `6/6`, Flipped UV `5/5`, World Z-Up & Pack `13/13`, Bug Hunt `22/22`, Real-World Stress `13/13`, Torus Topology `5/5`, smoke `14/14`, pipeline `13/13`, UI probe `102` labels `flagged=0`, `G3_NATIVE OK`) |
+| **Blender Extensions** | [`v1.2.2`](https://extensions.blender.org/add-ons/intelligent-uv/) native edition on [extensions.blender.org](https://extensions.blender.org/add-ons/intelligent-uv/) (`v1.3.0` in progress on `dev`) |
+| **GitHub Release** | [`v1.3.0`](https://github.com/PieroFra/intelligent_uv/releases/tag/v1.3.0) (`intelligent_uv-1.3.0.zip` full edition with optional RizomUV + `intelligent_uv-1.3.0-nativo-extension.zip`) |
+| **Previous Validated Release** | `v1.2.2` — `341/341` checks pass across `59` suites on Blender `5.2+` (SLIM `11/11`, Checker `6/6`, Flipped UV `5/5`, World Z-Up & Pack `13/13`, Bug Hunt `22/22`, Real-World Stress `13/13`, Torus Topology `5/5`, smoke `14/14`, pipeline `13/13`, UI probe `102` labels `flagged=0`, `G3_NATIVE OK`) |
 
 ---
+
+### What's New in 1.3.0
+
+- **Hard-Surface Tubular & Chamfer Auto-Seams (`HYBRID_HS`):** quad-ring tubular spine extraction, concavity/bend-weighted longitudinal seam routing, chamfer strip grouping, and optional `Respect Sharp Edges` seeding (`hard_surface_seams.py`).
+- **Physical Texel Density (`px/m`, `px/cm`) & Anisotropy Fix:** exact world-space per-face areas (`compute_world_face_areas`), **Get TD** / **Set TD** operators (`operators/texel.py`), `Linked Mesh TD Policy`, and automatic UDIM spill on target-TD overflow (`allow_udim_overflow`).
+- **Pure-NumPy Bitmask Concave Packer (`packer.py`):** `uint64` scanline raster packing (`256`/`512`/`1024`) with native hole-filling inside concave shells, multi-angle pre-orientation, and pinned-UV locking (`pack_engine`: `AUTO` / `BLENDER` / `BITMASK`).
+- **Trimsheet Fitting, `TRIM_STRIP` Straightening & UDIM Rules (`trimsheet.py`, `operators/trim.py`, `straighten.py`, `udim.py`):** SVG/JSON trim band import, `FIT` / `TILE_U` / `TILE_V` / `RADIAL` / `PACK_INSIDE_TRIM` hotspot matching, arc-length strip rectification (`TRIM_STRIP`), `udim_material_rules` (`PIN_TILE`, `GROUP_TOGETHER`, `ISOLATE`), and cross-tile texel density parity.
 
 ### What's New in 1.2.0
 
@@ -60,8 +68,8 @@ If Intelligent UV Mapping saves time in your pipeline, leaving a quick rating or
 
 Two editions are built from the same source. The full edition, which carries
 the optional RizomUV integration, is distributed through GitHub Releases
-(v1.2.2); it is not distributed on Blender Extensions for this version. The
-native edition for Blender Extensions (1.2.2, built by
+(v1.3.0); it is not distributed on Blender Extensions for this version. The
+native edition for Blender Extensions (1.3.0, built by
 `.opencode/scripts/build_extension_native.ps1`)
 physically excludes `rizomuv_bridge.py`, `rizomuv_link.py`,
 `rizomuv_script.py` and `manual_io.py` from the package, strips every
@@ -133,7 +141,7 @@ active object is an Empty or Armature. The full history is in [CHANGELOG.md](CHA
 
 ## Installation
 
-Install the release ZIP (`intelligent_uv-1.2.2.zip`, attached to the v1.2.2
+Install the release ZIP (`intelligent_uv-1.3.0.zip`, attached to the v1.3.0
 release on the GitHub releases page) through **Edit > Preferences > Add-ons >
 Install from Disk**, or copy the `intelligent_uv` folder into your Blender
 `scripts/addons` directory. The panel appears in the 3D View sidebar (N) under the
@@ -360,18 +368,24 @@ DistortionAnalyzer          density spread, angular error, overlap check
 | `margins.py` | Single source of truth for margins (native engine and RizomUV agree) |
 | `curvature.py` | Otsu threshold estimation, with degenerate-case handling |
 | `seam_planning.py` | Seam candidates and post-cut region computation |
+| `hard_surface_seams.py` | Quad-ring tubular spine routing, chamfer grouping, and hybrid hard-surface seams |
 | `region_merge.py` | Normal-cone merging and splitting of non-developable regions |
 | `distortion.py` | Texel density spread, angular error, bbox overlap detection |
 | `seam_marking.py` | `edge.use_seam` writing with read-back verification |
-| `uv_executor.py` | Unwrap, pack, coverage scaling, UV layer backup |
+| `uv_executor.py` | Unwrap, pack (native + bitmask dispatch), coverage scaling, UV layer backup |
+| `packer.py` | Pure-Python/NumPy `uint64` bitmask concave packer with hole-filling |
+| `straighten.py` | Quad-grid (`GRID`) and arc-length strip (`TRIM_STRIP`) UV straightening |
+| `trimsheet.py` | Trimsheet band data model, SVG/JSON I/O, and hotspot fitting |
 | `island_extraction.py` | Per-island faces, UV area, centroid, bbox, dominant material |
-| `texel_density.py` | Per-island scaling toward uniform density |
+| `texel_density.py` | Relative normalization and physical `px/m` / `px/cm` texel density equalizer |
 | `manual_io.py` | Manual FBX export/import, for round-tripping UVs by hand |
 | `rizomuv_link.py` | Live link through RizomUV's official Python API (Windows) |
 | `rizomuv_bridge.py` | Phased external engine: `prepare` / `launch` / `finalize` / `cleanup` |
 | `operators/base.py` | `IntelligentUVBaseOperator`: the shared analysis pipeline |
 | `operators/run.py` | Modal Run operator (unwrap, texel density, packing, reporting) |
 | `operators/seams.py` | Seam-only operator |
+| `operators/texel.py` | Physical texel density operators (**Get TD**, **Set TD**) |
+| `operators/trim.py` | Trimsheet `UIList`, band add/remove, SVG/JSON loader, and fit operator |
 | `operators/diagnose.py` | Mesh API diagnostic operator |
 | `presets.py` | Named setting bundles stored as JSON, plus the preset menu |
 | `ui.py` | Sidebar panel |

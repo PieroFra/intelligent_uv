@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.3.0 - 2026-12-27
+
+**Added**
+
+- **Hard-Surface Tubular & Chamfer Auto-Seam (`hard_surface_seams.py`, `mesh_analysis.py`, `api.py`):**
+  - New `HYBRID_HS` ("Hard-Surface Hybrid") `seam_method` combining quad-ring tubular spine detection, curvature/concavity-weighted longitudinal Dijkstra routing, closed genus-1 torus transverse cuts, chamfer/bevel chain grouping, and VSA clustering.
+  - Added `hard_surface_tubular` (`True`) and `respect_sharp_edges` (`False`, reading `mesh.attributes["sharp_edge"]` / `!bm_edge.smooth` portably across Blender 4.2–5.3).
+- **Physical Texel Density Equalizer (`texel_density.py`, `operators/texel.py`, `operators/batch.py`, `api.py`):**
+  - Exact `px/m` and `px/cm` density measurement and scaling (`td_mode`: `RELATIVE` / `TARGET_PX_M`, `td_unit`, `td_target_px_m`, `allow_udim_overflow`), preserving exact physical density without stretching underflow layouts or shrinking overflowing tiles.
+  - New `intelligent_uv.get_texel_density` (**Get TD**) and `intelligent_uv.set_texel_density` (**Set TD**) operators with Edit Mode face/island selection support.
+  - Added `linked_td_policy` (`FIRST_INSTANCE`, `MAX_SCALE_INSTANCE`, `ACTIVE_INSTANCE`, `AVERAGE_INSTANCES`) for linked mesh datablocks in batch mode.
+- **Pure-Python/NumPy Bitmask Concave Packer (`packer.py`, `orientation.py`, `uv_executor.py`, `udim.py`):**
+  - `uint64` scanline bitmask packer (`pack_engine`: `AUTO`, `BLENDER`, `BITMASK`; `pack_grid_size`: `256`, `512`, `1024`) with conservative sub-cell rasterization, native hole-filling inside concave islands, separable 1D margin dilation, multi-angle pre-orientation (`candidate_pack_angles`), and `respect_pinned_uvs` canvas pre-marking.
+- **Trimsheet, Strip Straightening & UDIM Parity (`trimsheet.py`, `straighten.py`, `udim.py`, `operators/trim.py`, `ui.py`):**
+  - Trimsheet band list (`IntelligentUV_TrimBandItem`), stdlib SVG/JSON import (`intelligent_uv.load_trimsheet_svg`), band add/remove operators, and `intelligent_uv.fit_to_trimsheet` (`FIT`, `TILE_U`, `TILE_V`, `RADIAL`, `PACK_INSIDE_TRIM`).
+  - Arc-length strip straightening mode (`straighten_mode`: `GRID` / `TRIM_STRIP`) with `align_boundary_edges` for tapered and curved quad strips.
+  - UDIM `MaterialTileRule` (`PIN_TILE`, `GROUP_TOGETHER`, `ISOLATE` via `udim_material_rules`), `udim_auto_spill`, and cross-tile texel density parity pre-pack + uniform safety rescale when `preserve_scale=True`.
+- **CI Workflow (`.github/workflows/ci.yml`):** dynamic discovery of all `tests/test_*.py` suites alongside `smoke_test.py` and `pipeline_test.py`.
+
+**Fixed**
+
+- **Anisotropic Object Scale TD Bug (`texel_density.py`, `mesh_analysis.py`):** replaced `max(|scale|)^2` with vectorized exact per-face world-space areas (`compute_world_face_areas`), eliminating density errors on non-uniformly scaled meshes such as `(1, 1, 10)`.
+
 ## 1.2.2 - 2026-12-16
 
 **Improved**

@@ -7,7 +7,7 @@ Seam candidate planning from curvature and material boundaries.
 
 from .curvature import CurvatureEstimator
 from .margins import MarginCalculator
-from . import seam_topology
+from . import hard_surface_seams, seam_topology
 from .utils import angle_between_degrees
 
 try:
@@ -498,6 +498,31 @@ class SeamPlanner:
         # and before the completion, which must see the cuts already in place.
         for eidx in existing_seams:
             is_seam[eidx] = True
+
+        seam_method = str(getattr(settings, "seam_method", "THRESHOLD") or "THRESHOLD").upper()
+        respect_sharp = bool(getattr(settings, "respect_sharp_edges", False))
+
+        if seam_method == 'HYBRID_HS':
+            try:
+                hs_res = hard_surface_seams.plan_hard_surface_seams(
+                    mesh_analysis, material_analysis, settings, base_is_seam=is_seam
+                )
+                if hs_res.ok and len(hs_res.is_seam) == len(is_seam):
+                    is_seam = list(hs_res.is_seam)
+                    for eidx in existing_seams:
+                        is_seam[eidx] = True
+                result.info.extend(hs_res.info)
+                result.warnings.extend(hs_res.warnings)
+            except Exception as exc:
+                result.warnings.append(f"Hard-surface seam planning failed: {exc}")
+        elif respect_sharp:
+            sharp_added = 0
+            for eidx in (getattr(mesh_analysis, "sharp_edges", ()) or ()):
+                if 0 <= eidx < len(is_seam) and not is_seam[eidx]:
+                    is_seam[eidx] = True
+                    sharp_added += 1
+            if sharp_added:
+                result.info.append(f"Seeded {sharp_added} sharp edge(s) as seams.")
 
         # Complete boundary cuts after pruning so valid topology cuts survive.
         completion = seam_topology.complete_analysis_boundary_cuts(

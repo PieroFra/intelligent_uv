@@ -1,8 +1,8 @@
 schema_version = "1.0.0"
 
 id = "intelligent_uv"
-version = "1.2.2"
-changelog = "v1.2.2: Torus topology unwrap (Organic Torus 48x24 SLIM 20.76 -> 3.38 deg mean distortion, 84.5% coverage, vs Smart UV 7.18 deg) plus v1.2.1 hardening: Real-world hardening, 17 bug fixes, and Torus topology unwrap fix (smooth-surface planner routing + post-split/post-symmetry boundary-cut completion: Organic Torus 48x24 SLIM 20.76 -> 3.38 deg mean distortion, 84.5% coverage; 32x16 Torus 116 -> 2 islands; OBJECT-linked material slots, materials.pop, fake_user protection, Stretch Map active_color & Edit Mode support, BMesh face-isolated _reunwrap_island, multi-island flipped-UV guard, pinned-UV 0.00 delta, disconnected panels, and 4.2 SLIM margin fallback). Verified 341/341 checks across 59 suites."
+version = "1.3.0"
+changelog = "v1.3.0: Hard-Surface Hybrid tubular/chamfer seams & sharp-edge seeding (`hard_surface_seams.py`); Physical Texel Density px/m & px/cm equalizer with exact anisotropic world-space face areas, Get/Set TD operators, linked-mesh TD policy, and auto-UDIM overflow (`texel_density.py`, `operators/texel.py`); Pure-Python/NumPy uint64 Bitmask Concave Packer with hole-filling & pinned-UV locking (`packer.py`); Trimsheet SVG/JSON I/O & fitting (`trimsheet.py`, `operators/trim.py`), arc-length TRIM_STRIP straightening (`straighten.py`), and UDIM MaterialTileRule & cross-tile TD parity (`udim.py`)."
 name = "Intelligent UV Mapping"
 tagline = "VSA/Curvature Auto-Seams, SLIM Unwrap, Checker QA & UDIM"
 maintainer = "Pierfrancesco Diodato"

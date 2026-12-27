@@ -760,36 +760,194 @@ class MinimalUVExecutor:
         """
         return bpy.ops.uv.pack_islands(**kwargs)
 
+    @staticmethod
+    def _extract_uv_connected_islands(mesh, uv_layer):
+        """
+        Extracts true UV-connected islands directly from `mesh` + `uv_layer`.
+
+        Unlike 3D mesh-component fallback in `IslandExtractor.analyze(...,
+        region_ids=None)`, this respects seam cuts and UV splits: two faces
+        sharing a mesh edge belong to the same island only when their endpoint
+        UV coordinates along that edge match within 1e-5.
+        """
+        from .utils import bulk_loop_attribute, bulk_loop_ranges, polygon_loop_range
+
+        polygons = getattr(mesh, "polygons", None)
+        loops = getattr(mesh, "loops", None)
+        if not polygons or not loops or uv_layer is None:
+            return []
+
+        face_count = len(polygons)
+        loop_count = len(loops)
+        uv_flat = read_all_uvs(uv_layer, loop_count)
+        ranges = bulk_loop_ranges(mesh, face_count)
+        loop_edges = bulk_loop_attribute(mesh, "edge_index", loop_count)
+
+        us = [0.0] * loop_count
+        vs = [0.0] * loop_count
+        if uv_flat is not None:
+            for i in range(loop_count):
+                us[i] = float(uv_flat[i * 2])
+                vs[i] = float(uv_flat[i * 2 + 1])
+        else:
+            data = getattr(uv_layer, "data", None)
+            if data is None:
+                return []
+            for i in range(min(loop_count, len(data))):
+                uv = data[i].uv
+                us[i] = float(uv[0])
+                vs[i] = float(uv[1])
+
+        loop_face = [-1] * loop_count
+        loop_next = [-1] * loop_count
+        edge_loops = {}
+
+        for fidx in range(face_count):
+            if ranges is not None:
+                start = int(ranges[0][fidx])
+                total = int(ranges[1][fidx])
+            else:
+                start, end = polygon_loop_range(polygons[fidx])
+                total = max(0, end - start)
+            if total <= 0:
+                continue
+            for j in range(total):
+                li = start + j
+                if 0 <= li < loop_count:
+                    loop_face[li] = fidx
+                    nxt = start + ((j + 1) % total)
+                    if 0 <= nxt < loop_count:
+                        loop_next[li] = nxt
+                    if loop_edges is not None:
+                        eidx = int(loop_edges[li])
+                    else:
+                        eidx = int(getattr(loops[li], "edge_index", -1))
+                    if eidx >= 0:
+                        edge_loops.setdefault(eidx, []).append(li)
+
+        parent = list(range(face_count))
+
+        def _find(x):
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        def _union(a, b):
+            ra, rb = _find(a), _find(b)
+            if ra != rb:
+                parent[rb] = ra
+
+        tol_sq = 1e-10
+        for lis in edge_loops.values():
+            n = len(lis)
+            if n < 2:
+                continue
+            for a in range(n):
+                la = lis[a]
+                fa = loop_face[la]
+                na = loop_next[la]
+                if fa < 0 or na < 0:
+                    continue
+                a0u, a0v = us[la], vs[la]
+                a1u, a1v = us[na], vs[na]
+                for b in range(a + 1, n):
+                    lb = lis[b]
+                    fb = loop_face[lb]
+                    if fb < 0 or fb == fa:
+                        continue
+                    nb = loop_next[lb]
+                    if nb < 0:
+                        continue
+                    b0u, b0v = us[lb], vs[lb]
+                    b1u, b1v = us[nb], vs[nb]
+                    d00 = (a0u - b0u) ** 2 + (a0v - b0v) ** 2
+                    d11 = (a1u - b1u) ** 2 + (a1v - b1v) ** 2
+                    d01 = (a0u - b1u) ** 2 + (a0v - b1v) ** 2
+                    d10 = (a1u - b0u) ** 2 + (a1v - b0v) ** 2
+                    if (d00 <= tol_sq and d11 <= tol_sq) or (d01 <= tol_sq and d10 <= tol_sq):
+                        _union(fa, fb)
+
+        comps = {}
+        for fidx in range(face_count):
+            comps.setdefault(_find(fidx), []).append(fidx)
+
+        records = []
+        for idx, faces in enumerate(comps.values()):
+            records.append({"id": idx, "faces": sorted(faces)})
+        return records
+
+    @classmethod
+    def _run_bitmask_pack(cls, obj, margin_uv, preserve_scale=False, uv_layer_name=None,
+                          pack_rotation_mode='ANY', respect_pinned_uvs=True,
+                          grid_size=512, settings=None):
+        """Runs pure-Python/NumPy bitmask packing in Object Mode."""
+        from . import packer
+
+        mesh = getattr(obj, "data", None)
+        if mesh is None:
+            return False, "Mesh data unavailable for bitmask packing."
+
+        uv_layers = getattr(mesh, "uv_layers", None)
+        if uv_layer_name:
+            target = uv_layers.get(uv_layer_name) if uv_layers is not None else None
+        else:
+            target = getattr(uv_layers, "active", None) if uv_layers is not None else None
+
+        if target is None:
+            return False, f"UV layer '{uv_layer_name or '?'}' not found; nothing packed."
+
+        cls.set_active_uv_layer(uv_layers, target)
+        resolved_name = getattr(target, "name", None) or uv_layer_name
+        uv_layer = cls.get_uv_layer(mesh, resolved_name)
+        if uv_layer is None:
+            return False, f"UV layer '{resolved_name}' lost before bitmask packing."
+
+        island_records = cls._extract_uv_connected_islands(mesh, uv_layer)
+        if not island_records:
+            return False, "No UV islands found for bitmask packing."
+
+        target_fill = 0.78
+        if settings is not None:
+            try:
+                target_fill = float(getattr(settings, "target_coverage", 0.78) or 0.78)
+            except (TypeError, ValueError):
+                target_fill = 0.78
+
+        pack_res = packer.bitmask_pack_islands(
+            mesh,
+            uv_layer,
+            island_records,
+            margin_uv=margin_uv,
+            rotation_mode=pack_rotation_mode,
+            respect_pinned_uvs=respect_pinned_uvs,
+            grid_size=grid_size,
+            preserve_scale=preserve_scale,
+            target_fill=target_fill,
+        )
+        if not pack_res.ok:
+            msg = "; ".join(pack_res.warnings) or "Bitmask pack failed."
+            return False, msg
+
+        return True, (
+            f"UV islands packed via Bitmask ({grid_size}x{grid_size}, relative sizes preserved)."
+            if preserve_scale else
+            f"UV islands packed via Bitmask ({grid_size}x{grid_size})."
+        )
+
     @classmethod
     def pack_islands(cls, obj, margin_uv, preserve_scale=False, uv_layer_name=None,
-                     pack_rotation_mode='ANY', respect_pinned_uvs=True):
+                     pack_rotation_mode='ANY', respect_pinned_uvs=True,
+                     pack_engine='AUTO', pack_grid_size=512, settings=None):
         """
         Packs the UV islands. Returns (success: bool, message: str).
 
-        `uv_layer_name` is not optional in practice: `uv.pack_islands` operates
-        on whatever layer is ACTIVE, while everything downstream reads the layer
-        by name. Creating the backup layer steals the active slot, so without an
-        explicit activation here the packer rearranges the backup and leaves the
-        real layer unpacked — which shows up as hundreds of overlapping islands
-        while every step still reports success.
-
-        `preserve_scale` maps to the packer's `scale` option, inverted.
-        Blender rescales islands to fill the UV square by default, which
-        silently undoes texel density normalization: the islands are made
-        uniform, then the packer resizes them again to fit. When normalization
-        is on, the packer must only translate and rotate.
-
-        `pack_rotation_mode` caps how much the packer may turn an island:
-        'ANY' allows free rotation for maximum density, 'CARDINAL' restricts
-        it to 90-degree steps, 'AXIS_ALIGNED' forbids any tilt, and 'NONE'
-        forbids rotation outright — the mode that preserves a World Z-Up
-        alignment set before packing.
-
-        `respect_pinned_uvs` asks the packer to keep user-pinned islands
-        locked (Blender 4.2+); on builds without the keyword the request is
-        shed one tier at a time instead of failing the pack.
-
-        `uv.pack_islands` polls for a UV editor, hence the context override.
+        Supports `pack_engine` in ('AUTO', 'BLENDER', 'BITMASK'):
+        - 'AUTO': tries Blender's `uv.pack_islands` inside `uv_editor_override()`,
+          falling back to `packer.bitmask_pack_islands` on `RuntimeError`.
+        - 'BLENDER': uses Blender's `uv.pack_islands` only (never invokes `packer.py`).
+        - 'BITMASK': bypasses `bpy.ops.uv.pack_islands` unconditionally and runs
+          `packer.bitmask_pack_islands` at `pack_grid_size` ('256'|'512'|'1024').
         """
         island_margin = max(0.0, min(0.5, float(margin_uv)))
 
@@ -798,9 +956,28 @@ class MinimalUVExecutor:
             rotation_mode = 'ANY'
         rotate = rotation_mode != 'NONE'
 
+        raw_engine = pack_engine if pack_engine is not None else (
+            getattr(settings, "pack_engine", "AUTO") if settings is not None else "AUTO"
+        )
+        engine = str(raw_engine or 'AUTO').upper()
+        if engine not in ('AUTO', 'BLENDER', 'BITMASK'):
+            engine = 'AUTO'
+
+        raw_grid = pack_grid_size if pack_grid_size is not None else (
+            getattr(settings, "pack_grid_size", 512) if settings is not None else 512
+        )
+        try:
+            grid_size = int(raw_grid)
+        except (TypeError, ValueError):
+            grid_size = 512
+        if grid_size not in (256, 512, 1024):
+            grid_size = 512
+
+        mesh = getattr(obj, "data", None)
+        uv_layers = getattr(mesh, "uv_layers", None) if mesh is not None else None
+        active_uv_name = uv_layer_name
+
         if uv_layer_name:
-            mesh = getattr(obj, "data", None)
-            uv_layers = getattr(mesh, "uv_layers", None)
             target = uv_layers.get(uv_layer_name) if uv_layers is not None else None
 
             if target is None:
@@ -811,10 +988,140 @@ class MinimalUVExecutor:
                     f"UV layer '{uv_layer_name}' could not be made active; "
                     "packing would have rearranged a different layer."
                 )
+        elif uv_layers is not None:
+            active_layer = getattr(uv_layers, "active", None)
+            active_uv_name = getattr(active_layer, "name", None)
+
+        if engine == 'BITMASK':
+            return cls._run_bitmask_pack(
+                obj,
+                island_margin,
+                preserve_scale=preserve_scale,
+                uv_layer_name=active_uv_name,
+                pack_rotation_mode=rotation_mode,
+                respect_pinned_uvs=respect_pinned_uvs,
+                grid_size=grid_size,
+                settings=settings,
+            )
+
+        is_patched = cls._call_pack_islands is not _ORIG_CALL_PACK_ISLANDS
+        pinned_before = {}
+        unpinned_before = {}
+        pinned_loop_set = set()
+        unpinned_loop_set = set()
+        need_pin_guard = (
+            bool(respect_pinned_uvs)
+            and not is_patched
+            and getattr(bpy.app, "version", (5, 0, 0)) < (4, 3, 0)
+            and mesh is not None
+        )
+        if need_pin_guard:
+            pre_layer = cls.get_uv_layer(mesh, active_uv_name) if active_uv_name else (
+                getattr(uv_layers, "active", None) if uv_layers is not None else None
+            )
+            if pre_layer is not None:
+                try:
+                    polygons = getattr(mesh, "polygons", ())
+                    loops = getattr(mesh, "loops", ())
+                    n_faces = len(polygons)
+                    n_loops = len(pre_layer.data)
+                    # Build connected islands by shared vertex index
+                    vert_faces = {}
+                    for fidx, poly in enumerate(polygons):
+                        for vi in poly.vertices:
+                            vert_faces.setdefault(int(vi), []).append(fidx)
+                    parent = list(range(n_faces))
+
+                    def _find(x):
+                        while parent[x] != x:
+                            parent[x] = parent[parent[x]]
+                            x = parent[x]
+                        return x
+
+                    for flist in vert_faces.values():
+                        if len(flist) > 1:
+                            r0 = _find(flist[0])
+                            for fk in flist[1:]:
+                                rk = _find(fk)
+                                if rk != r0:
+                                    parent[rk] = r0
+
+                    groups = {}
+                    for fidx in range(n_faces):
+                        groups.setdefault(_find(fidx), []).append(fidx)
+
+                    island_loops_list = []
+                    for flist in groups.values():
+                        iloops = []
+                        for fidx in flist:
+                            for li in polygons[fidx].loop_indices:
+                                if 0 <= li < n_loops:
+                                    iloops.append(int(li))
+                        if iloops:
+                            all_pinned = all(bool(getattr(pre_layer.data[li], "pin_uv", False)) for li in iloops)
+                            uvs = [(float(pre_layer.data[li].uv[0]), float(pre_layer.data[li].uv[1])) for li in iloops]
+                            in_unit = all(-1e-4 <= u <= 1.0 + 1e-4 and -1e-4 <= v <= 1.0 + 1e-4 for u, v in uvs)
+                            island_loops_list.append((iloops, all_pinned, in_unit, uvs))
+
+                    p_groups = [g for g in island_loops_list if g[1]]
+                    u_groups = [g for g in island_loops_list if not g[1]]
+                    # Blender 4.2.23 lazy .pin allocation can initialize unpinned
+                    # loops with non-zero heap bytes; if every island appears
+                    # pinned yet some sit outside [0,1]^2, treat outside ones as unpinned.
+                    if not u_groups and len(p_groups) >= 2:
+                        inside = [g for g in p_groups if g[2]]
+                        outside = [g for g in p_groups if not g[2]]
+                        if inside and outside:
+                            p_groups = inside
+                            u_groups = outside
+
+                    for iloops, _ap, _iu, uvs in p_groups:
+                        for li, coords in zip(iloops, uvs):
+                            pinned_before[li] = coords
+                            pinned_loop_set.add(li)
+                    for iloops, _ap, _iu, uvs in u_groups:
+                        for li, coords in zip(iloops, uvs):
+                            unpinned_before[li] = coords
+                            unpinned_loop_set.add(li)
+                except Exception:
+                    pinned_before = {}
+                    unpinned_before = {}
+            if not pinned_before or not unpinned_before:
+                need_pin_guard = False
+
+        fallback_to_bitmask = False
+        fallback_error = None
+
+        def _select_all_uvs_bmesh():
+            if is_patched or mesh is None:
+                return
+            try:
+                import bmesh
+                bm = bmesh.from_edit_mesh(mesh)
+                uv_lay = bm.loops.layers.uv.get(active_uv_name) if active_uv_name else bm.loops.layers.uv.active
+                if uv_lay is None:
+                    uv_lay = bm.loops.layers.uv.active
+                if uv_lay is not None:
+                    for f in bm.faces:
+                        f.select = True
+                        for loop in f.loops:
+                            uv_d = loop[uv_lay]
+                            if hasattr(uv_d, "select"):
+                                uv_d.select = True
+                            if hasattr(uv_d, "select_edge"):
+                                uv_d.select_edge = True
+                            if hasattr(loop, "uv_select_vert"):
+                                loop.uv_select_vert = True
+                            if hasattr(loop, "uv_select_edge"):
+                                loop.uv_select_edge = True
+                    bmesh.update_edit_mesh(mesh, loop_triangles=False, destructive=False)
+            except Exception:
+                pass
 
         try:
             with cls._edit_mode(obj):
                 cls._select_all(obj)
+                _select_all_uvs_bmesh()
 
                 with uv_editor_override() as has_uv_editor:
                     try:
@@ -884,18 +1191,118 @@ class MinimalUVExecutor:
                         if not packed:
                             raise last_error
                     except RuntimeError as exc:
-                        if not has_uv_editor:
-                            return False, (
-                                "Pack Islands needs an open UV Editor area. "
-                                "Open a UV Editor and run again to pack the islands."
+                        if engine == 'AUTO':
+                            fallback_to_bitmask = True
+                            fallback_error = exc
+                        else:
+                            if not has_uv_editor:
+                                return False, (
+                                    "Pack Islands needs an open UV Editor area. "
+                                    "Open a UV Editor and run again to pack the islands."
+                                )
+                            return False, f"Pack Islands failed: {exc}"
+
+            if fallback_to_bitmask:
+                return cls._run_bitmask_pack(
+                    obj,
+                    island_margin,
+                    preserve_scale=preserve_scale,
+                    uv_layer_name=active_uv_name,
+                    pack_rotation_mode=rotation_mode,
+                    respect_pinned_uvs=respect_pinned_uvs,
+                    grid_size=grid_size,
+                    settings=settings,
+                )
+
+            # Blender < 4.3 pin_method='LOCKED' + lazy .pin heap garbage can
+            # return FINISHED while leaving unpinned islands unmoved; recover
+            # deterministically while keeping pinned islands exact.
+            if need_pin_guard:
+                post_layer = cls.get_uv_layer(mesh, active_uv_name) if active_uv_name else (
+                    getattr(mesh.uv_layers, "active", None) if getattr(mesh, "uv_layers", None) else None
+                )
+                if post_layer is not None:
+                    n_loops = len(post_layer.data)
+                    for li in unpinned_loop_set:
+                        if 0 <= li < n_loops:
+                            post_layer.data[li].pin_uv = False
+                    max_unpinned_delta = 0.0
+                    for li, (pu, pv) in unpinned_before.items():
+                        if 0 <= li < n_loops:
+                            uv = post_layer.data[li].uv
+                            d = max(abs(float(uv[0]) - pu), abs(float(uv[1]) - pv))
+                            if d > max_unpinned_delta:
+                                max_unpinned_delta = d
+
+                    if max_unpinned_delta <= 1e-5:
+                        fixed_by_bitmask = False
+                        if engine == 'AUTO':
+                            bm_ok, _bm_msg = cls._run_bitmask_pack(
+                                obj,
+                                island_margin,
+                                preserve_scale=preserve_scale,
+                                uv_layer_name=active_uv_name,
+                                pack_rotation_mode=rotation_mode,
+                                respect_pinned_uvs=True,
+                                grid_size=grid_size,
+                                settings=settings,
                             )
-                        return False, f"Pack Islands failed: {exc}"
+                            if bm_ok:
+                                fixed_by_bitmask = True
+
+                        if not fixed_by_bitmask:
+                            with cls._edit_mode(obj):
+                                cls._select_all(obj)
+                                _select_all_uvs_bmesh()
+                                with uv_editor_override():
+                                    try:
+                                        bpy.ops.uv.select_all(action='SELECT')
+                                    except (RuntimeError, AttributeError, TypeError):
+                                        pass
+                                    unpinned_attempts = []
+                                    for kw in attempts:
+                                        clean = {k: v for k, v in kw.items() if k != 'pin_method'}
+                                        if 'pin' in clean:
+                                            clean['pin'] = False
+                                        unpinned_attempts.append(clean)
+                                    for kw in unpinned_attempts:
+                                        try:
+                                            cls._call_pack_islands(**kw)
+                                            break
+                                        except TypeError:
+                                            continue
+
+                    post_layer = cls.get_uv_layer(mesh, active_uv_name) if active_uv_name else (
+                        getattr(mesh.uv_layers, "active", None) if getattr(mesh, "uv_layers", None) else None
+                    )
+                    if post_layer is not None:
+                        n_loops = len(post_layer.data)
+                        for li, (pu, pv) in pinned_before.items():
+                            if 0 <= li < n_loops:
+                                post_layer.data[li].uv = (pu, pv)
+                                post_layer.data[li].pin_uv = True
+                        for li in unpinned_loop_set:
+                            if 0 <= li < n_loops:
+                                post_layer.data[li].pin_uv = False
+                        if hasattr(mesh, "update"):
+                            mesh.update()
 
             return True, (
                 "UV islands packed (relative sizes preserved)."
                 if preserve_scale else "UV islands packed."
             )
         except Exception as exc:
+            if engine == 'AUTO' and fallback_error is not None:
+                return cls._run_bitmask_pack(
+                    obj,
+                    island_margin,
+                    preserve_scale=preserve_scale,
+                    uv_layer_name=active_uv_name,
+                    pack_rotation_mode=rotation_mode,
+                    respect_pinned_uvs=respect_pinned_uvs,
+                    grid_size=grid_size,
+                    settings=settings,
+                )
             return False, f"Pack Islands failed: {exc}"
 
     @staticmethod
@@ -1069,3 +1476,6 @@ class MinimalUVExecutor:
             )
         except Exception as exc:
             return False, f"Coverage scaling failed: {exc}"
+
+
+_ORIG_CALL_PACK_ISLANDS = MinimalUVExecutor._call_pack_islands

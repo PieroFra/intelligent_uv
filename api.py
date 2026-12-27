@@ -12,7 +12,7 @@ import time
 import bmesh
 import bpy
 
-from . import auto_params, orientation, preview, recovery, seam_topology, stacking, straighten, symmetry, texture_sets, udim, vsa
+from . import auto_params, hard_surface_seams, orientation, preview, recovery, seam_topology, stacking, straighten, symmetry, texel_density, texture_sets, udim, vsa
 from .curvature import CurvatureEstimator
 from .distortion import DistortionAnalyzer
 from .island_extraction import IslandExtractor
@@ -111,6 +111,20 @@ def default_settings():
         process_selected=False,
         last_export_path="",
         active_preset_name="",
+        hard_surface_tubular=True,
+        respect_sharp_edges=False,
+        td_mode='RELATIVE',
+        td_unit='PX_M',
+        td_target_px_m=512.0,
+        linked_td_policy='FIRST_INSTANCE',
+        allow_udim_overflow=False,
+        pack_engine='AUTO',
+        pack_grid_size='512',
+        straighten_mode='GRID',
+        udim_auto_spill=False,
+        udim_material_rules="",
+        trim_bands=[],
+        trim_active_index=0,
     )
 
 
@@ -289,9 +303,11 @@ def analyze_and_plan(obj, settings, context=None, report=None, mesh_analysis=Non
         timings_ms["analysis"] = round((t_analysis1 - t_analysis0) * 1000.0, 2)
 
     t_seams0 = time.perf_counter()
-    method = str(getattr(settings, "seam_method", "THRESHOLD") or "THRESHOLD")
+    method = str(getattr(settings, "seam_method", "THRESHOLD") or "THRESHOLD").upper()
+    use_hybrid_hs = (method == 'HYBRID_HS')
+    use_vsa_like = method in ('VSA', 'HYBRID_HS')
 
-    if method == 'VSA':
+    if use_vsa_like:
         angles = auto_params._dihedral_angles(mesh_analysis)
         try:
             break_angle = CurvatureEstimator._otsu_threshold(angles)
@@ -328,7 +344,7 @@ def analyze_and_plan(obj, settings, context=None, report=None, mesh_analysis=Non
                 .format(max(angles), CurvatureEstimator.HARD_EDGE_FLOOR_DEG)
             )
 
-    if method == 'VSA' and bool(getattr(settings, "auto_parameters", True)):
+    if method in ('VSA', 'HYBRID_HS') and bool(getattr(settings, "auto_parameters", True)):
         try:
             derived = auto_params.derive(
                 mesh_analysis, margin_result, settings
@@ -344,7 +360,7 @@ def analyze_and_plan(obj, settings, context=None, report=None, mesh_analysis=Non
         state_ceiling = 0
 
     try:
-        if method == 'VSA':
+        if method in ('VSA', 'HYBRID_HS'):
             vsa_result = vsa.plan_seams(
                 mesh_analysis, material_analysis, settings
             )
@@ -372,6 +388,41 @@ def analyze_and_plan(obj, settings, context=None, report=None, mesh_analysis=Non
                 )
                 seam_plan.region_ids = vsa_result.face_cluster
                 seam_plan.region_count = vsa_result.cluster_count
+
+                if use_hybrid_hs:
+                    hs_res = hard_surface_seams.plan_hard_surface_seams(
+                        mesh_analysis, material_analysis, settings,
+                        base_is_seam=seam_plan.is_seam,
+                    )
+                    if hs_res.ok and len(hs_res.is_seam) == len(seam_plan.is_seam):
+                        seam_plan.is_seam = list(hs_res.is_seam)
+                        seam_plan.seam_edges = {
+                            i for i, flag in enumerate(seam_plan.is_seam) if flag
+                        }
+                        _complete_region_boundary_cuts(
+                            mesh_analysis, seam_plan, report=report
+                        )
+                        r_ids, r_cnt = SeamPlanner._compute_regions_after_cut(
+                            mesh_analysis, seam_plan.is_seam
+                        )
+                        seam_plan.region_ids = r_ids
+                        seam_plan.region_count = r_cnt
+                    seam_plan.info.extend(hs_res.info)
+                    seam_plan.warnings.extend(hs_res.warnings)
+                elif bool(getattr(settings, "respect_sharp_edges", False)):
+                    sharp = getattr(mesh_analysis, "sharp_edges", ()) or ()
+                    if sharp:
+                        for eidx in sharp:
+                            if 0 <= eidx < len(seam_plan.is_seam):
+                                seam_plan.is_seam[eidx] = True
+                        seam_plan.seam_edges = {
+                            i for i, flag in enumerate(seam_plan.is_seam) if flag
+                        }
+                        r_ids, r_cnt = SeamPlanner._compute_regions_after_cut(
+                            mesh_analysis, seam_plan.is_seam
+                        )
+                        seam_plan.region_ids = r_ids
+                        seam_plan.region_count = r_cnt
         else:
             seam_plan = SeamPlanner.plan(
                 mesh_analysis, material_analysis, settings, margin_result
@@ -400,7 +451,7 @@ def analyze_and_plan(obj, settings, context=None, report=None, mesh_analysis=Non
     split_added = 0
     sym_result = None
 
-    if method != 'VSA' and bool(getattr(settings, "split_non_developable", True)):
+    if not use_hybrid_hs and method != 'VSA' and bool(getattr(settings, "split_non_developable", True)):
         try:
             added, _split_count, notes = RegionSplitter.split(
                 mesh_analysis, seam_plan, settings
@@ -442,7 +493,7 @@ def analyze_and_plan(obj, settings, context=None, report=None, mesh_analysis=Non
             seam_plan.region_count = region_count
             if (
                 (
-                    method != 'VSA'
+                    (not use_hybrid_hs and method != 'VSA')
                     or bool(getattr(settings, "vsa_resolve_topology", True))
                 )
                 and (
@@ -459,7 +510,7 @@ def analyze_and_plan(obj, settings, context=None, report=None, mesh_analysis=Non
 
     merge_enabled = bool(getattr(settings, "merge_islands", True))
 
-    if method == 'VSA' and merge_enabled:
+    if (use_hybrid_hs or method == 'VSA') and merge_enabled:
         if bool(getattr(settings, "vsa_merge_clusters", False)):
             _emit(
                 report,
@@ -1434,9 +1485,13 @@ def run_native_pipeline(
                 and pre_island_analysis is not None
                 and pre_island_analysis.ok
             ):
+                straighten_mode = str(
+                    getattr(settings, "straighten_mode", "GRID") or "GRID"
+                ).upper()
                 straighten.straighten_islands(
                     obj.data, uv_layer, pre_island_analysis,
                     report=(lambda message: _emit(report, "INFO", message)) if report else None,
+                    mode=straighten_mode,
                 )
         except Exception as exc:
             _emit(report, "WARNING", f"Quad strip straightening failed: {exc}")
@@ -1448,7 +1503,58 @@ def run_native_pipeline(
     island_analysis = analyze_islands(state, native=True, report=report)
     state["island_analysis"] = island_analysis
 
-    if bool(getattr(settings, "normalize_texel_density", True)):
+    td_mode = str(getattr(settings, "td_mode", "RELATIVE") or "RELATIVE").upper()
+    td_overflow = False
+    td_overflow_udim = False
+    td_required_tiles = 1
+
+    if td_mode == 'TARGET_PX_M':
+        if island_analysis is not None and island_analysis.ok:
+            res_px = MarginCalculator.get_texture_resolution(settings)
+            td_unit = str(getattr(settings, "td_unit", "PX_M") or "PX_M").upper()
+            target_td = float(getattr(settings, "td_target_px_m", 512.0) or 512.0)
+            allow_overflow = bool(getattr(settings, "allow_udim_overflow", False))
+            target_cov = float(getattr(settings, "target_coverage", 0.95) or 0.95)
+            unit_scale = 1.0
+            try:
+                scene = getattr(bpy.context, "scene", None)
+                unit_settings = getattr(scene, "unit_settings", None)
+                if unit_settings is not None:
+                    unit_scale = float(getattr(unit_settings, "scale_length", 1.0) or 1.0)
+            except Exception:
+                unit_scale = 1.0
+
+            td_res = texel_density.apply_target_td_px_m(
+                obj=obj,
+                island_analysis=island_analysis,
+                target_td=target_td,
+                resolution_px=res_px,
+                unit_scale=unit_scale,
+                unit=td_unit,
+                uv_layer_name=target_layer,
+                target_coverage=target_cov,
+                allow_udim_overflow=allow_overflow,
+            )
+            ov_ratio = float(td_res.get("overflow_ratio", 0.0) or 0.0)
+            td_required_tiles = int(td_res.get("required_tiles", 1) or 1)
+            if ov_ratio > 1.0:
+                td_overflow = True
+                if allow_overflow:
+                    td_overflow_udim = True
+            _emit(
+                report,
+                "WARNING" if (td_overflow and not allow_overflow) else (
+                    "INFO" if td_res.get("ok") else "WARNING"
+                ),
+                td_res.get("message", ""),
+            )
+        else:
+            _emit(
+                report,
+                "WARNING",
+                "Target px/m texel density skipped: island analysis unavailable.",
+            )
+    elif bool(getattr(settings, "normalize_texel_density", True)):
         if island_analysis is not None and island_analysis.ok:
             norm_result = TexelDensityNormalizer.normalize(
                 obj=obj,
@@ -1506,13 +1612,15 @@ def run_native_pipeline(
         except Exception:
             pass
 
-    preserve = bool(getattr(settings, "normalize_texel_density", True))
+    preserve = bool(getattr(settings, "normalize_texel_density", True)) or (td_mode == 'TARGET_PX_M')
+    pack_engine = str(getattr(settings, "pack_engine", "AUTO") or "AUTO").upper()
+    pack_grid_size = getattr(settings, "pack_grid_size", "512")
 
     use_sets = (
         bool(getattr(settings, "texture_sets", False))
         and texture_sets.material_slot_count(obj) > 1
     )
-    use_udim = bool(getattr(settings, "use_udim", False)) and not use_sets
+    use_udim = (bool(getattr(settings, "use_udim", False)) or td_overflow_udim) and not use_sets
 
     pack_ok, pack_msg = False, ""
 
@@ -1532,7 +1640,7 @@ def run_native_pipeline(
             pack_msg = f"Packed {set_result.packed} texture sets."
         else:
             use_sets = False
-            use_udim = bool(getattr(settings, "use_udim", False))
+            use_udim = bool(getattr(settings, "use_udim", False)) or td_overflow_udim
 
     if use_udim:
         uv_layer = MinimalUVExecutor.get_uv_layer(obj.data, target_layer)
@@ -1541,7 +1649,11 @@ def run_native_pipeline(
             udim_result = udim.apply(
                 obj.data, uv_layer, island_analysis,
                 state["material_analysis"], settings, report=report,
-                obj=obj, margin_uv=margin_result.margin_uv, preserve_scale=preserve,
+                obj=obj, margin_uv=margin_result.margin_uv,
+                preserve_scale=preserve,
+                preserve_px_m=(td_mode == 'TARGET_PX_M'),
+                auto_spill=True if td_overflow_udim else None,
+                min_tiles=td_required_tiles,
             )
         except Exception as exc:
             _emit(report, "WARNING", f"UDIM layout failed: {exc}")
@@ -1566,6 +1678,9 @@ def run_native_pipeline(
             respect_pinned_uvs=bool(
                 getattr(settings, "respect_pinned_uvs", True)
             ),
+            pack_engine=pack_engine,
+            pack_grid_size=pack_grid_size,
+            settings=settings,
         )
 
     if pack_msg:
@@ -1585,7 +1700,14 @@ def run_native_pipeline(
                 pass
 
     uv_layer = MinimalUVExecutor.get_uv_layer(obj.data, target_layer)
-    if global_density:
+    if td_mode == 'TARGET_PX_M':
+        _emit(
+            report,
+            "INFO",
+            "Coverage scaling skipped: target px/m texel density mode preserves exact physical density."
+        )
+        cov_ok, cov_msg = True, ""
+    elif global_density:
         _emit(
             report,
             "INFO",

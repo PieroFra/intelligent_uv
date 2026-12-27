@@ -17,7 +17,138 @@ except Exception:  # pragma: no cover - numpy is normally present in Blender
 
 import array
 
-from .utils import loop_edge_index, polygon_loop_range
+from .utils import (
+    bulk_loop_attribute,
+    bulk_loop_ranges,
+    bulk_vertex_coords,
+    loop_edge_index,
+    polygon_loop_range,
+)
+
+
+def compute_world_face_areas(mesh, matrix_world=None):
+    """
+    Exact per-face world-space area under an optional object `matrix_world`.
+
+    Uses NumPy vectorized cross products for triangles and quads, with
+    fan-triangulation for n-gons, and falls back to pure Python when NumPy
+    or bulk buffers are unavailable.
+    """
+    if mesh is None:
+        return []
+
+    polygons = getattr(mesh, "polygons", None)
+    vertices = getattr(mesh, "vertices", None)
+    loops = getattr(mesh, "loops", None)
+    if polygons is None or vertices is None:
+        return []
+
+    try:
+        face_count = len(polygons)
+        vertex_count = len(vertices)
+        loop_count = len(loops) if loops is not None else 0
+    except Exception:
+        return []
+
+    if face_count == 0 or vertex_count == 0:
+        return [0.0] * face_count
+
+    m3 = None
+    if matrix_world is not None:
+        try:
+            mat3 = matrix_world.to_3x3() if hasattr(matrix_world, "to_3x3") else matrix_world
+            m3 = [[float(mat3[r][c]) for c in range(3)] for r in range(3)]
+        except Exception:
+            m3 = None
+
+    coords_flat = bulk_vertex_coords(mesh, vertex_count)
+    ranges = bulk_loop_ranges(mesh, face_count)
+    loop_verts = bulk_loop_attribute(mesh, "vertex_index", loop_count) if loop_count > 0 else None
+
+    if (np is not None and coords_flat is not None and ranges is not None
+            and loop_verts is not None):
+        try:
+            coords = np.asarray(coords_flat, dtype=np.float64).reshape(vertex_count, 3)
+            if m3 is not None:
+                mat_np = np.asarray(m3, dtype=np.float64)
+                coords = coords @ mat_np.T
+
+            starts = np.asarray(ranges[0], dtype=np.int64)
+            totals = np.asarray(ranges[1], dtype=np.int64)
+            lverts = np.asarray(loop_verts, dtype=np.int64)
+
+            areas = np.zeros(face_count, dtype=np.float64)
+
+            valid = (starts >= 0) & (totals >= 3) & (starts + totals <= len(lverts))
+
+            tri_idx = np.flatnonzero(valid & (totals == 3))
+            if tri_idx.size > 0:
+                s = starts[tri_idx]
+                p0 = coords[lverts[s]]
+                p1 = coords[lverts[s + 1]]
+                p2 = coords[lverts[s + 2]]
+                cross = np.cross(p1 - p0, p2 - p0)
+                areas[tri_idx] = 0.5 * np.sqrt(np.sum(cross * cross, axis=1))
+
+            quad_idx = np.flatnonzero(valid & (totals == 4))
+            if quad_idx.size > 0:
+                s = starts[quad_idx]
+                p0 = coords[lverts[s]]
+                p1 = coords[lverts[s + 1]]
+                p2 = coords[lverts[s + 2]]
+                p3 = coords[lverts[s + 3]]
+                c1 = np.cross(p1 - p0, p2 - p0)
+                c2 = np.cross(p2 - p0, p3 - p0)
+                a1 = 0.5 * np.sqrt(np.sum(c1 * c1, axis=1))
+                a2 = 0.5 * np.sqrt(np.sum(c2 * c2, axis=1))
+                areas[quad_idx] = a1 + a2
+
+            ngon_idx = np.flatnonzero(valid & (totals > 4))
+            for fidx in ngon_idx:
+                s = int(starts[fidx])
+                t = int(totals[fidx])
+                pts = coords[lverts[s:s + t]]
+                d = pts[1:] - pts[0]
+                cross = np.cross(d[:-1], d[1:])
+                areas[fidx] = 0.5 * float(np.sum(np.sqrt(np.sum(cross * cross, axis=1))))
+
+            return [float(x) for x in areas]
+        except Exception:
+            pass
+
+    # Pure-Python fallback
+    def _xform(co):
+        x, y, z = float(co[0]), float(co[1]), float(co[2])
+        if m3 is None:
+            return (x, y, z)
+        return (
+            m3[0][0] * x + m3[0][1] * y + m3[0][2] * z,
+            m3[1][0] * x + m3[1][1] * y + m3[1][2] * z,
+            m3[2][0] * x + m3[2][1] * y + m3[2][2] * z,
+        )
+
+    w_verts = [_xform(v.co) for v in vertices]
+    result_areas = [0.0] * face_count
+    for fidx, poly in enumerate(polygons):
+        try:
+            v_indices = [int(v) for v in poly.vertices]
+        except Exception:
+            continue
+        if len(v_indices) < 3:
+            continue
+        p0 = w_verts[v_indices[0]]
+        area = 0.0
+        for k in range(1, len(v_indices) - 1):
+            p1 = w_verts[v_indices[k]]
+            p2 = w_verts[v_indices[k + 1]]
+            ax, ay, az = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+            bx, by, bz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+            cx = ay * bz - az * by
+            cy = az * bx - ax * bz
+            cz = ax * by - ay * bx
+            area += 0.5 * (cx * cx + cy * cy + cz * cz) ** 0.5
+        result_areas[fidx] = float(area)
+    return result_areas
 
 
 # =============================================================================
@@ -50,6 +181,7 @@ class MeshAnalysisResult:
         # angle maths instead of running it per edge in Python. None when
         # numpy is unavailable; consumers must handle both.
         self.face_normals_np = None
+        self.face_areas_world_np = None
 
         # Per-edge arrays
         self.edge_lengths = []
@@ -58,6 +190,7 @@ class MeshAnalysisResult:
         # Seams already on the mesh when the run started: user-authored cuts
         # that must survive the planner instead of being overwritten.
         self.existing_seams = set()
+        self.sharp_edges = set()
 
         # Needed by the VSA clusterer and the topology resolver: the Euler
         # characteristic needs vertex and edge sets per cluster, and Dijkstra
@@ -66,6 +199,7 @@ class MeshAnalysisResult:
         self.vertex_positions = []
         self.edges_per_face = []
         self.faces_per_edge = []
+        self.quad_opposite_edges = None
         self.boundary_edges = set()
         self.non_manifold_edges = set()
 
@@ -749,6 +883,9 @@ class MeshAnalyzer:
             except Exception:
                 result.face_normals_np = None
 
+        result.sharp_edges = MeshAnalyzer._read_sharp_edges(mesh, result.edge_count)
+        result.quad_opposite_edges = MeshAnalyzer._build_quad_opposite_edges(result)
+
         # ------------------------------------------------------------------
         # Light topological warnings
         # ------------------------------------------------------------------
@@ -766,6 +903,112 @@ class MeshAnalyzer:
             result.ok = True
 
         return result
+
+    @staticmethod
+    def _read_sharp_edges(mesh, edge_count):
+        """
+        Reads sharp edge indices without touching removed MeshEdge attributes.
+
+        Uses `mesh.attributes.get("sharp_edge")` (bulk `foreach_get` or `.value`)
+        and falls back to BMesh `not bm_edge.smooth` when attributes are missing.
+        """
+        if mesh is None or edge_count <= 0:
+            return set()
+
+        attributes = getattr(mesh, "attributes", None)
+        if attributes is not None:
+            try:
+                attr = attributes.get("sharp_edge")
+            except Exception:
+                attr = None
+
+            if attr is None:
+                return set()
+
+            data = getattr(attr, "data", None)
+            if data is not None:
+                if np is not None and hasattr(data, "foreach_get"):
+                    try:
+                        buf = np.empty(edge_count, dtype=bool)
+                        data.foreach_get("value", buf)
+                        return {int(idx) for idx in np.flatnonzero(buf)}
+                    except Exception:
+                        pass
+                try:
+                    return {
+                        eidx for eidx, item in enumerate(data)
+                        if eidx < edge_count and bool(getattr(item, "value", False))
+                    }
+                except Exception:
+                    pass
+
+        if bmesh is not None:
+            bm = None
+            try:
+                bm = bmesh.new()
+                bm.from_mesh(mesh)
+                bm.edges.ensure_lookup_table()
+                bm.edges.index_update()
+                return {
+                    int(e.index) for e in bm.edges
+                    if 0 <= e.index < edge_count and not bool(getattr(e, "smooth", True))
+                }
+            except Exception:
+                return set()
+            finally:
+                if bm is not None:
+                    try:
+                        bm.free()
+                    except Exception:
+                        pass
+
+        return set()
+
+    @staticmethod
+    def _build_quad_opposite_edges(result):
+        """
+        Builds per-quad opposite-edge lookup: `{face_idx: {edge_idx: opp_edge_idx}}`.
+        """
+        face_count = result.face_count
+        edges_per_face = result.edges_per_face or []
+        face_vertices = result.face_vertices or []
+        edge_vertices = result.edge_vertices or []
+        edge_count = len(edge_vertices)
+
+        quad_opp = {}
+        for fidx in range(min(face_count, len(edges_per_face), len(face_vertices))):
+            fverts = face_vertices[fidx]
+            fedges = edges_per_face[fidx]
+            if len(fverts) != 4 or len(fedges) != 4:
+                continue
+
+            opp_map = {}
+            valid = True
+            for eidx in fedges:
+                if not (0 <= eidx < edge_count):
+                    valid = False
+                    break
+                ev = edge_vertices[eidx]
+                if len(ev) != 2 or ev[0] == ev[1]:
+                    valid = False
+                    break
+                v0, v1 = ev[0], ev[1]
+                opposites = []
+                for other in fedges:
+                    if other == eidx or not (0 <= other < edge_count):
+                        continue
+                    ov = edge_vertices[other]
+                    if len(ov) == 2 and v0 not in ov and v1 not in ov:
+                        opposites.append(other)
+                if len(opposites) != 1:
+                    valid = False
+                    break
+                opp_map[eidx] = opposites[0]
+
+            if valid and len(opp_map) == 4:
+                quad_opp[fidx] = opp_map
+
+        return quad_opp
 
     @staticmethod
     def _analyze_direct(mesh, result):

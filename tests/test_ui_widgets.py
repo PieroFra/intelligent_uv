@@ -73,7 +73,16 @@ def drawn_widgets():
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        if getattr(node.func, 'attr', None) not in DRAW_CALLS:
+        attr = getattr(node.func, 'attr', None)
+        if attr == 'template_list':
+            kw = {k.arg: k.value for k in node.keywords if k.arg}
+            prop_node = node.args[3] if len(node.args) > 3 else kw.get('propname')
+            active_node = node.args[5] if len(node.args) > 5 else kw.get('active_propname')
+            for arg_node in (prop_node, active_node):
+                if isinstance(arg_node, ast.Constant) and isinstance(arg_node.value, str):
+                    drawn.setdefault(arg_node.value, []).append(node.lineno)
+            continue
+        if attr not in DRAW_CALLS:
             continue
         if len(node.args) < 2:
             continue
